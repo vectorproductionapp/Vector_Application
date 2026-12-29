@@ -6,6 +6,7 @@ from datetime import datetime
 from flask import Blueprint, jsonify, request
 
 from firebase_config import db
+from standby_state import ON_STANDBY, standby_serials
 from auth_utils import roles_required
 from read_cache import cached_read
 from google.cloud.firestore_v1.base_query import FieldFilter
@@ -401,6 +402,7 @@ def list_finished_goods_stock():
     try:
         # Get delivered serials from sales register
         delivered_serials = _get_delivered_serials()
+        on_standby = standby_serials()
 
         # Fetch all QC-passed assembly units
         assembly_docs = list(db.collection("assembly_units").stream())
@@ -422,7 +424,12 @@ def list_finished_goods_stock():
             # Same words as Daily Production's Stock Status: In Stock once
             # packed, Awaiting Packing while QC passed but not packed yet.
             packed_now = str(data.get("packagingStatus", "")).strip().casefold() == "packed"
-            status = "Sold" if is_delivered else ("In Stock" if packed_now else "Awaiting Packing")
+            if is_delivered:
+                status = "Sold"
+            elif serial_key in on_standby:
+                status = ON_STANDBY  # lent out; In Stock again once returned
+            else:
+                status = "In Stock" if packed_now else "Awaiting Packing"
             
             # A QC-passed unit is stock whether or not it has been packed yet,
             # matching Daily Production's Stock Status; the Packaging Status
@@ -559,9 +566,15 @@ def debug_assembly_serials():
                         delivered_serials.add(str(s).strip().casefold())
         
         # Classify each QC-passed unit
+        on_standby = standby_serials()
         for unit in qc_passed:
             unit["isDelivered"] = unit["serial"].casefold() in delivered_serials
-            unit["status"] = "Sold" if unit["isDelivered"] else ("In Stock" if unit["packagingStatus"] == "Packed" else "Not Packed")
+            if unit["isDelivered"]:
+                unit["status"] = "Sold"
+            elif unit["serial"].casefold() in on_standby:
+                unit["status"] = ON_STANDBY
+            else:
+                unit["status"] = "In Stock" if unit["packagingStatus"] == "Packed" else "Not Packed"
         
         return jsonify({
             "success": True,

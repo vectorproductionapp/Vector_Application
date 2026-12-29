@@ -317,6 +317,20 @@
   line-height: 1.5;
 }
 
+/* A small secondary count under a card's note, e.g. In Stock's "Waiting for packing 3". */
+.summary-card-footer {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--dash-success-border, rgba(21, 128, 61, 0.22));
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+.summary-card-footer b { color: var(--text-primary); font-size: 12px; font-weight: 700; }
+
 .production-analytics-header {
   display: flex;
   grid-column: 1 / -1;

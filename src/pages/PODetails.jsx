@@ -552,6 +552,59 @@ const PO_DETAIL_FIELDS = [
   { key: "status", label: "Status", editable: true, isStatus: true },
 ];
 
+// Supplier contact details (person, number, email), saved with the PO and
+// remembered per supplier.
+const SUPPLIER_CONTACT_FIELDS = [
+  { key: "supplierContact", label: "Contact Person", placeholder: "e.g. Ravi Kumar", maxLength: 120 },
+  { key: "supplierPhone", label: "Contact Number", placeholder: "e.g. +91 98400 12345", maxLength: 40, type: "tel" },
+  { key: "supplierEmail", label: "Supplier Email", placeholder: "e.g. sales@supplier.com", maxLength: 160, type: "email" },
+];
+const SUPPLIER_CONTACT_KEYS = SUPPLIER_CONTACT_FIELDS.map((field) => field.key);
+const EMPTY_SUPPLIER_CONTACT = Object.fromEntries(SUPPLIER_CONTACT_KEYS.map((key) => [key, ""]));
+const SUPPLIER_DETAIL_FIELDS = SUPPLIER_CONTACT_FIELDS.map(({ key, label }) => ({ key, label }));
+
+const pickSupplierContact = (values) =>
+  Object.fromEntries(SUPPLIER_CONTACT_KEYS.map((key) => [key, String(values?.[key] ?? "").trim()]));
+
+// Same rules as the server, so a bad value is caught before anything is saved.
+function validateSupplierContact(values) {
+  const email = String(values.supplierEmail || "").trim();
+  const phone = String(values.supplierPhone || "").trim();
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return "Supplier Email is not a valid email address.";
+  const digits = phone.replace(/\D/g, "");
+  if (phone && (!/^\+?[0-9][0-9\s\-()]*$/.test(phone) || digits.length < 7 || digits.length > 15)) {
+    return "Contact Number must be 7 to 15 digits.";
+  }
+  return "";
+}
+
+// The "Supplier Details" block shared by the Add and Edit forms.
+function SupplierContactFields({ values, onChange, disabled = false }) {
+  return (
+    <div className="po-supplier-block">
+      <div className="po-supplier-heading">
+        <span>Supplier Details</span>
+        <small>Filled in from the last PO of this supplier · all optional</small>
+      </div>
+      <div className="po-form-grid po-supplier-grid">
+        {SUPPLIER_CONTACT_FIELDS.map((field) => (
+          <label key={field.key} className="po-field">
+            <span>{field.label}</span>
+            <input
+              type={field.type || "text"}
+              value={values[field.key] ?? ""}
+              onChange={(event) => onChange(field.key, event.target.value)}
+              placeholder={field.placeholder}
+              maxLength={field.maxLength}
+              disabled={disabled}
+            />
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 const DELIVERY_DETAIL_FIELDS = [
   { key: "expectedDeliveryDate", label: "Expected Delivery Date", isDate: true, editable: true },
 ];
@@ -562,6 +615,7 @@ const emptyPoForm = {
   phaseId: "",
   po: "",
   supplier: "",
+  ...EMPTY_SUPPLIER_CONTACT,
   date: "",
   code: "",
   make: "",
@@ -584,6 +638,7 @@ const nextPoLineForm = (values) => ({
   phase: values.phase,
   po: values.po,
   supplier: values.supplier,
+  ...pickSupplierContact(values),
   date: values.date,
   gstRate: values.gstRate || emptyPoForm.gstRate,
   expectedDeliveryDate: values.expectedDeliveryDate,
@@ -678,6 +733,7 @@ function buildEditForm(row) {
   return {
     po: row.po ?? "",
     supplier: row.supplier ?? "",
+    ...pickSupplierContact(row),
     date: toDateInputValue(row.date),
     qty: row.qty ?? "",
     rate: row.rate ?? "",
@@ -1088,6 +1144,41 @@ export default function PODetails() {
   useEffect(() => {
     fetchPhaseCards();
   }, [fetchPhaseCards]);
+
+  // Saved contact details per supplier (lower-cased name -> contact), used to
+  // fill in the Supplier Details block when a supplier is picked.
+  const [supplierContacts, setSupplierContacts] = useState({});
+  useEffect(() => {
+    let cancelled = false;
+    api.get(`${API_BASE_URL}/po-details/supplier-contacts`, { __vectorBackground: true })
+      .then((response) => {
+        if (cancelled || !response.data?.success) return;
+        const map = {};
+        (response.data.suppliers || []).forEach((row) => { map[row.name.toLowerCase()] = pickSupplierContact(row); });
+        setSupplierContacts(map);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  const contactFor = (name) => supplierContacts[String(name || "").trim().toLowerCase()] || EMPTY_SUPPLIER_CONTACT;
+
+  // A different supplier brings its own saved details (or a blank block).
+  const withSupplier = (prev, supplier) => {
+    const next = supplier || "";
+    if (next.trim().toLowerCase() === String(prev.supplier || "").trim().toLowerCase()) return { ...prev, supplier: next };
+    return { ...prev, supplier: next, ...contactFor(next) };
+  };
+
+  const rememberSupplierContact = (supplier, values) => {
+    const key = String(supplier || "").trim().toLowerCase();
+    const contact = pickSupplierContact(values);
+    if (!key || !Object.values(contact).some(Boolean)) return;
+    setSupplierContacts((prev) => ({
+      ...prev,
+      [key]: { ...(prev[key] || EMPTY_SUPPLIER_CONTACT), ...Object.fromEntries(Object.entries(contact).filter(([, v]) => v)) },
+    }));
+  };
 
   // Supplier suggestions for the PO form; the field still accepts a typed
   // supplier when the list cannot load.
@@ -1584,8 +1675,14 @@ export default function PODetails() {
       phaseId: formValues.phaseId,
       po: formValues.po,
       supplier: formValues.supplier,
+      ...pickSupplierContact(formValues),
       date: formValues.date,
     };
+    const contactError = validateSupplierContact(header);
+    if (contactError) {
+      reportSaveBlocked(contactError);
+      return;
+    }
     const lines = itemDrafts.map((draft) => ({ ...draft, ...header }));
     for (let index = 0; index < lines.length; index += 1) {
       const error = validatePoForm(lines[index]);
@@ -1608,6 +1705,8 @@ export default function PODetails() {
           throw new Error(res.data.message || "Failed to save PO Detail");
         }
       }
+
+      rememberSupplierContact(header.supplier, header);
 
       // The PO's files are stored once on the PO itself, not on every item line.
       if (poAttachments.length) {
@@ -2082,8 +2181,14 @@ export default function PODetails() {
       phaseId: detailsRow.phaseId,
       po: editForm.po.trim(),
       supplier: editForm.supplier.trim(),
+      ...pickSupplierContact(editForm),
       date: editForm.date,
     };
+    const contactError = validateSupplierContact(header);
+    if (contactError) {
+      setDetailsError(contactError);
+      return;
+    }
     const attachmentsChanged =
       JSON.stringify(editForm.attachments || []) !== JSON.stringify(originalForm.attachments || []);
 
@@ -2101,6 +2206,9 @@ export default function PODetails() {
           const payload = {};
           if (line.po !== original.po) payload.po = line.po;
           if (line.supplier !== (original.supplier || "")) payload.supplier = line.supplier;
+          SUPPLIER_CONTACT_KEYS.forEach((key) => {
+            if (line[key] !== String(original[key] ?? "").trim()) payload[key] = line[key];
+          });
           if (line.date !== toDateInputValue(original.date)) payload.date = line.date;
           if (String(line.code) !== String(original.code || "")) payload.code = line.code;
           if (String(line.make) !== String(original.make || "")) payload.make = line.make;
@@ -3041,9 +3149,7 @@ export default function PODetails() {
                   <SearchableSelect
                     options={supplierOptions}
                     value={formValues.supplier}
-                    onChange={(supplier) =>
-                      setFormValues((prev) => ({ ...prev, supplier: supplier || "" }))
-                    }
+                    onChange={(supplier) => setFormValues((prev) => withSupplier(prev, supplier))}
                     placeholder="Select or enter supplier"
                     emptyMessage="Type a supplier name to add it"
                     allowCustomValue
@@ -3057,6 +3163,12 @@ export default function PODetails() {
                   <DatePicker value={formValues.date} onChange={(date) => setFormValues((prev) => ({ ...prev, date }))} ariaLabel="Select PO date" />
                 </label>
               </div>
+
+              <SupplierContactFields
+                values={formValues}
+                onChange={(key, value) => setFormValues((prev) => ({ ...prev, [key]: value }))}
+                disabled={saving}
+              />
 
               {/* ---- Items: added one at a time, like adding a passenger ---- */}
               <div className="po-items-bar">
@@ -3499,9 +3611,7 @@ export default function PODetails() {
                       <SearchableSelect
                         options={supplierOptions}
                         value={editForm.supplier}
-                        onChange={(supplier) =>
-                          setEditForm((prev) => ({ ...prev, supplier: supplier || "" }))
-                        }
+                        onChange={(supplier) => setEditForm((prev) => withSupplier(prev, supplier))}
                         placeholder="Select or enter supplier"
                         emptyMessage="Type a supplier name to add it"
                         allowCustomValue
@@ -3520,6 +3630,12 @@ export default function PODetails() {
                       />
                     </label>
                   </div>
+
+                  <SupplierContactFields
+                    values={editForm}
+                    onChange={(key, value) => setEditForm((prev) => ({ ...prev, [key]: value }))}
+                    disabled={detailsSaving}
+                  />
 
                   <div className="po-items-bar">
                     <span className="po-items-bar-label">
@@ -3688,6 +3804,20 @@ export default function PODetails() {
                           <div className="po-details-label">{field.label}</div>
                           <div className="po-details-value">
                             {formatDetailValue(field, previewDetailsRow)}
+                          </div>
+                        </React.Fragment>
+                      ))}
+                    </div>
+                  </section>
+
+                  <section className="po-details-section">
+                    <h3>Supplier Details</h3>
+                    <div className="po-details-grid">
+                      {SUPPLIER_DETAIL_FIELDS.map((field) => (
+                        <React.Fragment key={field.key}>
+                          <div className="po-details-label">{field.label}</div>
+                          <div className="po-details-value">
+                            {formatDetailValue(field, detailsRow)}
                           </div>
                         </React.Fragment>
                       ))}

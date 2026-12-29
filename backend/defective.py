@@ -13,11 +13,12 @@ from date_range import in_date_range, read_date_range
 defects_bp = Blueprint("defects", __name__)
 defects_collection = db.collection("defective_units")
 
-REQUIRED_FIELDS = ["date", "make", "model", "serial", "part", "problem", "observations", "solution", "scratches", "dent", "status"]
+# Make is no longer asked for: the unit is one of ours, found by its serial.
+REQUIRED_FIELDS = ["date", "model", "serial", "part", "problem", "observations", "solution", "scratches", "dent", "status"]
 
 ALLOWED_UPDATE_FIELDS = [
-    "date", "make", "model", "endUserClient", "endUserLocation", "serial", "part", "problem",
-    "observations", "solution", "scratches", "dent", "status",
+    "date", "make", "model", "phase", "endUserClient", "endUserLocation", "serial", "part", "problem",
+    "observations", "solution", "scratches", "dent", "inspectedBy", "status",
 ]
 
 
@@ -28,6 +29,7 @@ def _serialize(doc):
         "date": d.get("date"),
         "make": d.get("make"),
         "model": d.get("model"),
+        "phase": d.get("phase", ""),
         "endUserClient": d.get("endUserClient", ""),
         "endUserLocation": d.get("endUserLocation", ""),
         "serial": d.get("serial"),
@@ -37,6 +39,7 @@ def _serialize(doc):
         "solution": d.get("solution", ""),
         "scratches": d.get("scratches", ""),
         "dent": d.get("dent", ""),
+        "inspectedBy": d.get("inspectedBy", ""),
         "status": d.get("status"),
         "attachments": d.get("attachments", []),
         "createdAt": d.get("createdAt").isoformat() if d.get("createdAt") else None,
@@ -108,6 +111,99 @@ def _delete_attachment_blobs(urls):
     return removed
 
 
+def distinct_part_items(rows):
+    """One {code, desc, make} per Item Code (or description when there is no code), sorted by description."""
+    items = {}
+    for row in rows:
+        code = str(row.get("code") or "").strip()
+        desc = str(row.get("desc") or "").strip()
+        if not code and not desc:
+            continue
+        key = (code or desc).lower()
+        if key not in items:
+            items[key] = {"code": code, "desc": desc, "make": str(row.get("make") or "").strip()}
+    return sorted(items.values(), key=lambda item: (item["desc"].lower(), item["code"].lower()))
+
+
+def sold_units():
+    """Every unit on a (non-cancelled) sale, newest sale first, one per serial.
+
+    {serial, model, phase, endUserClient, endUserLocation, client, location,
+     saleDate, invoiceNumber, dispatch, warrantyEndDate}. Model and phase come
+    from the unit's Daily Production record, else the sale's model.  The end
+    user falls back to the buyer when the sale names no separate end user.
+    """
+    from salesregister import assembly_collection, sales_collection, _record_serials
+
+    units = {}
+    for doc in assembly_collection.stream():
+        data = doc.to_dict() or {}
+        serial = str(data.get("serial") or "").strip()
+        if serial:
+            units[serial.casefold()] = data
+
+    sales = [doc.to_dict() or {} for doc in sales_collection.stream()]
+    sales.sort(key=lambda s: str(s.get("invoiceDate") or s.get("date") or ""), reverse=True)
+    out, seen = [], set()
+    for sale in sales:
+        if str(sale.get("dispatch") or "").strip().casefold() == "cancelled":
+            continue
+        for serial in _record_serials(sale):
+            key = serial.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            unit = units.get(key, {})
+            client = str(sale.get("client") or "").strip()
+            location = str(sale.get("location") or "").strip()
+            out.append({
+                "serial": serial,
+                "model": str(unit.get("model") or sale.get("model") or "").strip(),
+                "phase": str(unit.get("phase") or "").strip(),
+                "endUserClient": str(sale.get("endUserClient") or "").strip() or client,
+                "endUserLocation": str(sale.get("endUserLocation") or "").strip() or location,
+                "client": client,
+                "location": location,
+                "saleDate": sale.get("invoiceDate") or sale.get("date") or "",
+                "invoiceNumber": sale.get("invoiceNumber", ""),
+                "dispatch": sale.get("dispatch", ""),
+                "warrantyEndDate": sale.get("warrantyEndDate", ""),
+            })
+    return out
+
+
+@defects_bp.route("/defects/sold-units", methods=["GET"])
+@roles_required("admin", "coadmin", "production_incharge")
+@cached_read("defect-sold-units", ttl_seconds=120)
+def list_sold_units():
+    try:
+        return jsonify({"success": True, "units": sold_units()}), 200
+    except Exception as exc:
+        return jsonify({"success": False, "message": f"Failed to load sold units: {exc}"}), 500
+
+
+@defects_bp.route("/defects/part-options", methods=["GET"])
+@roles_required("admin", "coadmin", "production_incharge")
+@cached_read("defect-part-options", ttl_seconds=120)
+def list_part_options():
+    """Every distinct BOQ item (one per Item Code), for the Defective Part dropdown."""
+    try:
+        live_models = {doc.id for doc in db.collection("models").stream()}
+
+        def live_rows():
+            for boq_doc in db.collection_group("boqs").stream():
+                # models/{modelId}/phases/{phaseId}/boqs/{boqId}
+                phase_ref = boq_doc.reference.parent.parent
+                model_ref = phase_ref.parent.parent if phase_ref else None
+                if not model_ref or model_ref.id not in live_models:
+                    continue  # orphaned BOQ of a deleted model
+                yield from (boq_doc.to_dict() or {}).get("rows", []) or []
+
+        return jsonify({"success": True, "items": distinct_part_items(live_rows())}), 200
+    except Exception as exc:
+        return jsonify({"success": False, "message": f"Failed to load parts: {exc}"}), 500
+
+
 @defects_bp.route("/defects", methods=["POST"])
 @roles_required("admin", "coadmin", "production_incharge")
 def create_defect():
@@ -129,6 +225,7 @@ def create_defect():
             "date": data.get("date", ""),
             "make": data.get("make", ""),
             "model": data.get("model", ""),
+            "phase": data.get("phase", ""),
             "endUserClient": data.get("endUserClient", ""),
             "endUserLocation": data.get("endUserLocation", ""),
             "serial": data.get("serial", ""),
@@ -138,6 +235,8 @@ def create_defect():
             "solution": data.get("solution", ""),
             "scratches": data.get("scratches", ""),
             "dent": data.get("dent", ""),
+            # Picked from the production users or typed in.
+            "inspectedBy": str(data.get("inspectedBy", "")).strip()[:200],
             "status": data.get("status", "Open"),
             "attachments": attachment_urls,
             "createdAt": created_at,
@@ -230,8 +329,8 @@ def list_defects():
 
 # Columns the Defective Units search box scans (mirrors `columns` in
 # DefectiveUnits.jsx).
-_DEFECT_SEARCH_KEYS = ("date", "make", "model", "productModel", "endUserClient", "endUserLocation", "serial", "part", "problem",
-                       "observations", "scratches", "dent", "status")
+_DEFECT_SEARCH_KEYS = ("date", "make", "model", "phase", "productModel", "endUserClient", "endUserLocation", "serial", "part", "problem",
+                       "observations", "scratches", "dent", "inspectedBy", "status")
 
 # Fields the PageFilter dropdown offers (mirrors DEFECT_FILTER_FIELDS).
 # productModel is the Models-page model of the unit (found by its serial);

@@ -1,0 +1,119 @@
+.standby-page { display: flex; flex-direction: column; }
+
+.standby-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+
+.standby-tabs { display: inline-flex; align-items: center; gap: 5px; padding: 5px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--bg-surface); flex-shrink: 0; }
+
+.standby-tab {
+  display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 18px;
+  border: 0; border-radius: var(--r-md); background: transparent; color: var(--text-secondary);
+  font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; white-space: nowrap;
+  transition: background 150ms ease, color 150ms ease;
+}
+.standby-tab:hover:not(.active) { background: var(--bg-table-stripe); color: var(--text-primary); }
+.standby-tab.active { background: var(--accent); color: var(--accent-contrast); }
+
+.standby-panel { padding: 8px; }
+
+.standby-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  min-height: 260px; padding: 32px 16px; text-align: center; color: var(--text-secondary);
+}
+.standby-empty h2 { margin: 0; font-size: 16px; font-weight: 800; color: var(--text-primary); }
+.standby-empty p { margin: 0; font-size: 13px; }
+
+@media (max-width: 640px) {
+  .standby-tabs { display: flex; width: 100%; }
+  .standby-tab { flex: 1 1 0; min-width: 0; justify-content: center; padding: 0 6px; font-size: 11.5px; }
+  .standby-tab svg { display: none; }
+}
+
+/* ---------- Power Conditioner tab ---------- */
+.standby-subbar { margin-bottom: 14px; }
+.standby-table-toolbar { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+
+.standby-cards { min-width: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.standby-card {
+  display: flex; flex-direction: column; gap: 2px; text-align: left; min-width: 0; box-sizing: border-box;
+  font-family: inherit; color: inherit; cursor: pointer;
+  padding: 12px 16px; border: 1px solid var(--border); border-radius: var(--r-lg);
+  background: var(--bg-surface); box-shadow: var(--shadow-sm);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
+}
+.standby-card:hover { border-color: var(--accent-soft-border); box-shadow: var(--shadow-md); }
+.standby-card:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft-bg); }
+.standby-card.is-active { border-color: var(--accent); background: var(--accent-soft-bg); box-shadow: var(--shadow-md); }
+.standby-card-label { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-secondary); }
+.standby-card-value { font-size: 18px; font-weight: 700; color: var(--text-primary); line-height: 1.2; }
+.standby-card-detail { font-size: 11.5px; color: var(--text-secondary); }
+.standby-card--overdue .standby-card-value { color: var(--color-danger-text, #b42318); }
+.standby-card--returned .standby-card-value { color: var(--color-success-text, #15803d); }
+.standby-card--static { cursor: default; }
+.standby-card--static:hover { border-color: var(--border); box-shadow: var(--shadow-sm); }
+.standby-card--stock .standby-card-value { color: var(--accent-600, var(--text-primary)); }
+.standby-card--out .standby-card-value { color: var(--color-warning, #b45309); }
+
+@media (max-width: 900px) {
+  .standby-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .standby-card--stock { grid-column: 1 / -1; }
+}
+
+.standby-btn-primary, .standby-btn-secondary, .standby-btn-danger {
+  display: inline-flex; align-items: center; gap: 6px; padding: 10px 18px; border-radius: var(--r-md);
+  font: inherit; font-size: 14px; font-weight: 700; white-space: nowrap; cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+.standby-btn-primary { border: none; background: var(--accent); color: var(--accent-contrast); }
+.standby-btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+.standby-btn-secondary { border: 1px solid var(--border); background: var(--bg-surface); color: var(--text-secondary); font-weight: 600; }
+.standby-btn-secondary:hover:not(:disabled) { background: var(--bg-table-hover); border-color: var(--accent); color: var(--accent); }
+.standby-btn-danger { border: 1px solid var(--danger); background: transparent; color: var(--danger); margin-right: auto; }
+.standby-btn-danger:hover:not(:disabled) { background: var(--accent-soft-bg); }
+:is(.standby-btn-primary, .standby-btn-secondary, .standby-btn-danger):disabled { opacity: 0.7; cursor: not-allowed; }
+
+.standby-status { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.standby-status--out { background: var(--color-warning-bg, rgba(245, 158, 99, 0.16)); color: var(--color-warning, #b45309); }
+.standby-status--overdue { background: var(--color-danger-bg, rgba(229, 83, 75, 0.14)); color: var(--color-danger-text, #b42318); }
+.standby-status--returned { background: var(--color-success-bg, rgba(52, 184, 135, 0.16)); color: var(--color-success-text, #15803d); }
+
+/* Modal (scoped so it never depends on another page's stylesheet) */
+.modal-overlay.standby-overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 20px; box-sizing: border-box; background: var(--overlay); }
+.standby-modal.modal-container { background: var(--bg-surface); border-radius: var(--r-xl); width: 100%; max-width: 760px; max-height: 92vh; display: flex; flex-direction: column; box-shadow: var(--shadow-lg); overflow: hidden; box-sizing: border-box; }
+.standby-modal .modal-header { display: flex; align-items: center; justify-content: space-between; padding: 18px 24px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.standby-modal .modal-header h2 { margin: 0; font-size: 17px; font-weight: 700; color: var(--text-primary); }
+.standby-modal .modal-close { background: none; border: none; cursor: pointer; color: var(--text-secondary); display: flex; align-items: center; padding: 4px; border-radius: var(--r-sm); }
+.standby-modal .modal-close:hover { background: var(--bg-table-hover); }
+.standby-modal .modal-footer { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 14px 24px; border-top: 1px solid var(--border); flex-shrink: 0; }
+
+.standby-form { padding: 22px 24px; overflow-y: auto; flex: 1; box-sizing: border-box; }
+.standby-form-error { background: var(--accent-soft-bg); border: 1px solid var(--danger); color: var(--danger); padding: 10px 14px; border-radius: var(--r-md); font-size: 13px; font-weight: 600; margin-bottom: 16px; }
+.standby-form-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px 20px; align-items: start; }
+.standby-form-grid, .standby-form-grid * { box-sizing: border-box; }
+.standby-field-span2 { grid-column: span 2; }
+.standby-field { display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-secondary); min-width: 0; }
+.standby-field em { font-style: normal; font-weight: 600; text-transform: none; letter-spacing: 0; }
+.standby-field input {
+  width: 100%; height: 38px; font: inherit; font-size: 13px; font-weight: 400; text-transform: none; letter-spacing: 0;
+  color: var(--text-primary); padding: 0 12px; border-radius: var(--r-sm); border: 1px solid var(--border); background: var(--bg-surface);
+}
+.standby-field input[readonly] { background: var(--bg-table-stripe); cursor: default; }
+.standby-field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft-bg); }
+.standby-field .searchable-select { width: 100%; }
+.standby-field .searchable-select-trigger { min-height: 38px; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.standby-link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-size: 11.5px; font-weight: 700; text-transform: none; letter-spacing: 0; cursor: pointer; }
+.standby-link:hover { text-decoration: underline; }
+.standby-link--start { align-self: flex-start; }
+
+@media (max-width: 640px) {
+  .standby-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .standby-field-span2 { grid-column: auto; }
+}
+
+/* Selected serial numbers (Add Standby) */
+.standby-field-span4 { grid-column: 1 / -1; }
+.standby-chips { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; text-transform: none; letter-spacing: 0; }
+.standby-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-table-stripe); font-size: 12.5px; color: var(--text-primary); }
+.standby-chip-serial { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 600; }
+.standby-chip-model { color: var(--text-secondary); font-weight: 500; }
+.standby-chip button { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 0; border-radius: 50%; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.standby-chip button:hover { background: var(--accent-soft-bg); color: var(--danger); }

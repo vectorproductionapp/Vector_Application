@@ -29,7 +29,10 @@ import {
   ExternalLink,
   FileText,
   Undo2,
+  Download,
 } from "lucide-react";
+import { exportDefectReportToPdf } from "../utils/exportPdf";
+import { VECTOR_PDF_LOGO_URL } from "../utils/qcInspection";
 import FilterModal from "../components/FilterModal";
 import StatusDropdown from "../components/StatusDropdown";
 import ExportPdfButton from "../components/ExportPdfButton";
@@ -91,8 +94,8 @@ const columns = [
   { key: "date", label: "Date Reported", isDate: true },
   // The Models-page model of the unit (found by its serial number).
   { key: "productModel", label: "Product Model" },
-  { key: "make", label: "Make" },
   { key: "model", label: "Model" },
+  { key: "phase", label: "Phase" },
   { key: "endUserClient", label: "End User Name" },
   { key: "endUserLocation", label: "End User Location" },
   { key: "serial", label: "Serial No", mono: true },
@@ -100,22 +103,23 @@ const columns = [
   { key: "problem", label: "Problem Identified" },
   { key: "status", label: "Status" },
 ];
-const DEFECT_FILTER_FIELDS = columns.filter((column) => ["productModel", "make", "model", "part", "status"].includes(column.key));
+const DEFECT_FILTER_FIELDS = columns.filter((column) => ["productModel", "model", "part", "status"].includes(column.key));
 
 // Flat list of every field shown in the "View Details" popup, in order.
 const DETAIL_FIELDS = [
   { key: "date", label: "Date Reported", isDate: true },
-  { key: "make", label: "Make" },
+  { key: "serial", label: "Serial No" },
   { key: "model", label: "Model" },
+  { key: "phase", label: "Phase" },
   { key: "endUserClient", label: "End User Name" },
   { key: "endUserLocation", label: "End User Location" },
-  { key: "serial", label: "Serial No" },
   { key: "part", label: "Defective Part" },
   { key: "problem", label: "Problem Identified" },
   { key: "observations", label: "Observations" },
   { key: "solution", label: "Solution Provided" },
   { key: "scratches", label: "Any Scratches Found" },
   { key: "dent", label: "Any Dent Found" },
+  { key: "inspectedBy", label: "Inspection Done By" },
   { key: "status", label: "Status" },
 ];
 
@@ -124,24 +128,24 @@ const STATUS_OPTIONS = ["Open", "In Progress", "Under Review", "Resolved", "Clos
 const emptyDefectForm = {
   id: null,
   date: "",
-  make: "",
+  serial: "",
   model: "",
+  phase: "",
   endUserClient: "",
   endUserLocation: "",
-  serial: "",
   part: "",
   problem: "",
   observations: "",
   solution: "",
   scratches: "",
   dent: "",
+  inspectedBy: "",
   attachment: [], // File objects staged for upload
   status: "Open",
 };
 
 const REQUIRED_FIELDS = [
   { name: "date", label: "Date Reported" },
-  { name: "make", label: "Make" },
   { name: "model", label: "Model" },
   { name: "serial", label: "Serial No" },
   { name: "part", label: "Defective Part" },
@@ -190,6 +194,27 @@ function attachmentLabel(url, fallback = "Attachment") {
   // extension; otherwise fall back to the whole segment.
   const withoutStem = name.replace(/^[0-9a-f]{16,}\./i, "");
   return withoutStem || name || fallback;
+}
+
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp)(\?|$)/i;
+
+// One defect record as a PDF: every detail field, then its photos.
+async function downloadDefectPdf(row) {
+  const files = normalizeImages(row.attachments ?? row.attachment);
+  const isImage = (f) => IMAGE_FILE.test(f.url || "") || (f.inlineData || "").startsWith("data:image/");
+  const fields = [
+    ...(row.productModel ? [{ label: "Product Model", value: row.productModel }] : []),
+    ...DETAIL_FIELDS.map(({ key, label, isDate }) => ({ label, value: isDate ? formatDate(row[key]) : row[key] })),
+  ];
+  await exportDefectReportToPdf({
+    title: "DEFECTIVE UNIT REPORT",
+    subtitle: [row.serial && `Serial No ${row.serial}`, row.date && `Reported ${formatDate(row.date)}`].filter(Boolean).join("  -  "),
+    fields,
+    photos: files.filter(isImage).map((f) => ({ url: f.inlineData || f.url, name: f.name })),
+    files: files.filter((f) => !isImage(f)).map((f) => f.name),
+    logoUrl: VECTOR_PDF_LOGO_URL,
+    fileName: `defective-unit-${row.serial || row.date || "report"}`,
+  });
 }
 
 function normalizeImages(raw) {
@@ -333,6 +358,26 @@ export default function DefectiveUnits() {
     return () => { cancelled = true; };
   }, []);
 
+  // Production users for "Inspection Done By"; a name can also be typed.
+  const [inspectorNames, setInspectorNames] = useState([]);
+  useEffect(() => {
+    let cancelled = false;
+    api.get("/production-users")
+      .then((response) => {
+        if (cancelled || !response.data?.success) return;
+        setInspectorNames((response.data.users || []).map((user) => String(user.name || "").trim()).filter(Boolean));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  // BOQ items (one per Item Code) for the Defective Part dropdown, loaded
+  // each time the form opens so new BOQ items show up.
+  const [partItems, setPartItems] = useState([]);
+  const [partsLoading, setPartsLoading] = useState(false);
+  // Units already sold: picking a serial fills Model, Phase and the end user.
+  const [soldUnits, setSoldUnits] = useState([]);
+
   // ---------- Defect list loading/error state ----------
   const [rowsLoading, setRowsLoading] = useState(false);
   const [rowsError, setRowsError] = useState("");
@@ -355,6 +400,80 @@ export default function DefectiveUnits() {
   const [removedAttachments, setRemovedAttachments] = useState([]);
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!modalOpen) return undefined;
+    let cancelled = false;
+    setPartsLoading(true);
+    api.get("/defects/sold-units")
+      .then((response) => { if (!cancelled && response.data?.success) setSoldUnits(response.data.units || []); })
+      .catch(() => {});
+    api.get("/defects/part-options")
+      .then((response) => {
+        if (!cancelled && response.data?.success) setPartItems(response.data.items || []);
+      })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setPartsLoading(false); });
+    return () => { cancelled = true; };
+  }, [modalOpen]);
+
+  // "Description (CODE)" is what gets saved, so the table stays readable.
+  const soldBySerial = useMemo(
+    () => new Map(soldUnits.map((u) => [u.serial.toLowerCase(), u])),
+    [soldUnits]
+  );
+  const soldUnit = soldBySerial.get(String(formValues.serial || "").trim().toLowerCase()) || null;
+  const serialOptions = useMemo(() => {
+    const options = soldUnits.map((u) => ({
+      value: u.serial,
+      label: [u.serial, u.model, u.endUserClient].filter(Boolean).join(" · "),
+    }));
+    if (formValues.serial && !soldBySerial.has(formValues.serial.trim().toLowerCase())) {
+      options.push({ value: formValues.serial, label: formValues.serial });
+    }
+    return options;
+  }, [soldUnits, soldBySerial, formValues.serial]);
+  // A sold unit fills Model, Phase and the end user; a typed serial keeps them.
+  const selectSerial = (serial) => {
+    const unit = soldBySerial.get(String(serial || "").trim().toLowerCase());
+    setFormValues((prev) => (unit ? {
+      ...prev,
+      serial: unit.serial,
+      model: unit.model || prev.model,
+      phase: unit.phase || prev.phase,
+      endUserClient: unit.endUserClient || prev.endUserClient,
+      endUserLocation: unit.endUserLocation || prev.endUserLocation,
+    } : { ...prev, serial }));
+  };
+
+  const inspectorOptions = useMemo(() => {
+    const names = Array.from(new Set(inspectorNames));
+    const typed = String(formValues.inspectedBy || "").trim();
+    if (typed && !names.some((n) => n.toLowerCase() === typed.toLowerCase())) names.push(typed);
+    return names.map((name) => ({ value: name, label: name }));
+  }, [inspectorNames, formValues.inspectedBy]);
+
+  // Models from the Models page; an older record's own model stays selectable.
+  const modelOptions = useMemo(() => {
+    const names = Array.from(new Set(modelNames));
+    if (formValues.model && !names.some((n) => n.toLowerCase() === formValues.model.toLowerCase())) names.push(formValues.model);
+    return names.map((name) => ({ value: name, label: name }));
+  }, [modelNames, formValues.model]);
+
+  const partOptions = useMemo(() => {
+    const seen = new Set();
+    const options = [];
+    partItems.forEach((item) => {
+      const value = item.desc && item.code ? `${item.desc} (${item.code})` : item.desc || item.code;
+      if (!value || seen.has(value.toLowerCase())) return;
+      seen.add(value.toLowerCase());
+      options.push({ value, label: item.make ? `${value} · ${item.make}` : value });
+    });
+    // A saved or typed part that is not a BOQ item still shows.
+    const current = String(formValues.part || "").trim();
+    if (current && !seen.has(current.toLowerCase())) options.unshift({ value: current, label: current });
+    return options;
+  }, [partItems, formValues.part]);
 
   // ---------- Bulk select / delete (same pattern as Daily Production /
   // Invoices) ----------
@@ -389,6 +508,20 @@ export default function DefectiveUnits() {
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
+  // Row being turned into a PDF (its button shows a spinner meanwhile).
+  const [pdfRowId, setPdfRowId] = useState(null);
+  const handleDownloadPdf = async (row) => {
+    const id = getRowId(row);
+    setPdfRowId(id);
+    try {
+      await downloadDefectPdf(row);
+    } catch (err) {
+      await swalError("PDF failed", extractErrorMessage(err, "The PDF could not be generated."));
+    } finally {
+      setPdfRowId(null);
+    }
+  };
 
   const openView = (row) => {
     setViewRow(row);
@@ -1024,6 +1157,21 @@ export default function DefectiveUnits() {
             columns={tableColumns}
             rows={filteredRows}
             onViewDetails={selectMode ? undefined : openView}
+            renderExtraActions={selectMode ? null : (row) => {
+              const busy = pdfRowId !== null && pdfRowId === getRowId(row);
+              return (
+                <button
+                  type="button"
+                  className="data-table-view-btn"
+                  onClick={() => handleDownloadPdf(row)}
+                  disabled={busy}
+                  aria-label={`Download ${row.serial || "defect"} as PDF`}
+                  title="Download this record as PDF"
+                >
+                  {busy ? <Loader2 size={16} className="spin" /> : <Download size={16} />} PDF
+                </button>
+              );
+            }}
             onEdit={selectMode ? undefined : openEditModal}
             onDelete={selectMode ? undefined : handleDeleteClick}
             deletingId={deletingId}
@@ -1073,32 +1221,54 @@ export default function DefectiveUnits() {
               {formError && <div className="defect-form-error">{formError}</div>}
 
               <div className="defect-form-grid">
+                <h3 className="defect-form-section">Unit Details</h3>
+                <div className="defect-field">
+                  <span>Serial No</span>
+                  <SearchableSelect
+                    options={serialOptions}
+                    value={formValues.serial}
+                    onChange={selectSerial}
+                    placeholder="Select sold unit"
+                    emptyMessage="No sold unit matches. Type to use your own serial"
+                    allowCustomValue
+                    panelZIndex={140000}
+                  />
+                </div>
+                <div className="defect-field">
+                  <span>Model</span>
+                  <SearchableSelect
+                    options={modelOptions}
+                    value={formValues.model}
+                    onChange={(model) => setFormValues((prev) => ({ ...prev, model }))}
+                    placeholder="Select model"
+                    emptyMessage="No models yet. Add one on the Models page"
+                    panelZIndex={140000}
+                  />
+                </div>
+                <label className="defect-field">
+                  <span>Phase</span>
+                  <input
+                    name="phase"
+                    value={formValues.phase}
+                    onChange={handleFormChange}
+                    placeholder="Filled from the serial"
+                  />
+                </label>
                 <label className="defect-field">
                   <span>Date Reported</span>
                   <DatePicker value={formValues.date} onChange={(date) => setFormValues((prev) => ({ ...prev, date }))} ariaLabel="Select date reported" />
                 </label>
-
-                <label className="defect-field">
-                  <span>Make</span>
-                  <input
-                    name="make"
-                    value={formValues.make}
-                    onChange={handleFormChange}
-                    placeholder="e.g. Bosch"
-                  />
-                </label>
-
-                <label className="defect-field">
-                  <span>Model</span>
-                  <input
-                    name="model"
-                    value={formValues.model}
-                    onChange={handleFormChange}
-                    placeholder="e.g. GSB-13RE"
-                  />
-                </label>
-
-                <label className="defect-field">
+                {soldUnit && (
+                  <p className="defect-sold-note">
+                    Sold to <strong>{soldUnit.client || soldUnit.endUserClient || "—"}</strong>
+                    {soldUnit.invoiceNumber && <> · Invoice {soldUnit.invoiceNumber}</>}
+                    {soldUnit.saleDate && <> · {formatDate(soldUnit.saleDate)}</>}
+                    {soldUnit.dispatch && <> · {soldUnit.dispatch}</>}
+                    {soldUnit.warrantyEndDate && <> · Warranty till {formatDate(soldUnit.warrantyEndDate)}</>}
+                  </p>
+                )}
+                <h3 className="defect-form-section">Customer Details</h3>
+                <label className="defect-field defect-field-span2">
                   <span>End User Name</span>
                   <input
                     name="endUserClient"
@@ -1107,8 +1277,7 @@ export default function DefectiveUnits() {
                     placeholder="Enter end user name"
                   />
                 </label>
-
-                <label className="defect-field">
+                <label className="defect-field defect-field-span2">
                   <span>End User Location</span>
                   <input
                     name="endUserLocation"
@@ -1117,27 +1286,20 @@ export default function DefectiveUnits() {
                     placeholder="Enter end user location"
                   />
                 </label>
-
-                <label className="defect-field">
-                  <span>Serial No</span>
-                  <input
-                    name="serial"
-                    value={formValues.serial}
-                    onChange={handleFormChange}
-                    placeholder="SN-00123"
-                  />
-                </label>
-
-                <label className="defect-field defect-field-span2">
+                <h3 className="defect-form-section">Defect Details</h3>
+                <div className="defect-field defect-field-span2">
                   <span>Defective Part</span>
-                  <input
-                    name="part"
+                  <SearchableSelect
+                    options={partOptions}
                     value={formValues.part}
-                    onChange={handleFormChange}
-                    placeholder="e.g. Motor winding"
+                    onChange={(part) => setFormValues((prev) => ({ ...prev, part }))}
+                    placeholder="Select item, or type a part"
+                    loading={partsLoading}
+                    emptyMessage="No matching item. Type to use your own text"
+                    allowCustomValue
+                    panelZIndex={140000}
                   />
-                </label>
-
+                </div>
                 <label className="defect-field defect-field-span2">
                   <span>Problem Identified</span>
                   <input
@@ -1147,6 +1309,7 @@ export default function DefectiveUnits() {
                     placeholder="Describe the issue"
                   />
                 </label>
+                <h3 className="defect-form-section">Physical Inspection</h3>
                 <label className="defect-field defect-field-span2">
                   <span>Any Scratches Found</span>
 
@@ -1174,7 +1337,6 @@ export default function DefectiveUnits() {
                     </label>
                   </div>
                 </label>
-
                 <label className="defect-field defect-field-span2">
                   <span>Any Dent Found</span>
 
@@ -1202,7 +1364,18 @@ export default function DefectiveUnits() {
                     </label>
                   </div>
                 </label>
-
+                <div className="defect-field defect-field-span2">
+                  <span>Inspection Done By</span>
+                  <SearchableSelect
+                    options={inspectorOptions}
+                    value={formValues.inspectedBy}
+                    onChange={(inspectedBy) => setFormValues((prev) => ({ ...prev, inspectedBy }))}
+                    placeholder="Select user, or type a name"
+                    emptyMessage="No matching user. Type to use your own name"
+                    allowCustomValue
+                    panelZIndex={140000}
+                  />
+                </div>
                 <label className="defect-field defect-field-span2">
                   <span>Observations</span>
                   <input
@@ -1212,7 +1385,7 @@ export default function DefectiveUnits() {
                     placeholder="Any additional notes or observations"
                   />
                 </label>
-
+                <h3 className="defect-form-section">Resolution</h3>
                 <label className="defect-field defect-field-span2">
                   <span>Solution Provided</span>
                   <input
@@ -1222,10 +1395,18 @@ export default function DefectiveUnits() {
                     placeholder="Describe the solution provided"
                   />
                 </label>
-
-
-
                 <label className="defect-field defect-field-span2">
+                  <span>Status</span>
+                  <StatusDropdown
+                    name="status"
+                    value={formValues.status}
+                    options={STATUS_OPTIONS}
+                    onChange={handleFormChange}
+                    placeholder="Select status"
+                  />
+                </label>
+                <h3 className="defect-form-section">Attachments</h3>
+                <label className="defect-field defect-field-span4">
                   <span>Add Attachment</span>
 
                   <div className="attachment-control">
@@ -1308,17 +1489,6 @@ export default function DefectiveUnits() {
                       ))}
                     </div>
                   )}
-                </label>
-
-                <label className="defect-field defect-field-span2">
-                  <span>Status</span>
-                  <StatusDropdown
-                    name="status"
-                    value={formValues.status}
-                    options={STATUS_OPTIONS}
-                    onChange={handleFormChange}
-                    placeholder="Select status"
-                  />
                 </label>
               </div>
             </form>

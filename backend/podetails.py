@@ -8,6 +8,7 @@ from auth_utils import roles_required
 from read_cache import cached_read, invalidate_read_cache
 from date_range import in_date_range, read_date_range
 from attachments import delete_files, entries_of, normalise_entries, upload_files
+from supplier_contacts import CONTACT_FIELDS, clean_contact, contact_directory, remember_contact
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 podetails_bp = Blueprint("po_details", __name__)
@@ -23,6 +24,7 @@ ALLOWED_FIELDS = [
     "phase", "modelId", "phaseId", "po", "supplier", "date", "code", "make", "model",
     "desc", "qty", "rate", "gstRate", "expectedDeliveryDate", "status",
     "image", "imageName", "attachments",
+    *CONTACT_FIELDS,
 ]
 
 # One storage folder for PO attachments; invoice lines use their own.
@@ -95,6 +97,7 @@ def _validated_record(data):
     base, gst, total = _calc_totals(data.get("rate"), data.get("qty"), gst_rate)
 
     record = {k: _text(data.get(k)) for k in ALLOWED_FIELDS}
+    record.update(clean_contact(data))
     record["qty"] = float(data.get("qty") or 0)
     record["rate"] = float(data.get("rate") or 0)
     record["gstRate"] = float(data.get("gstRate") or 0)
@@ -115,6 +118,7 @@ def _serialize(doc, include_image=False):
         "phaseId": d.get("phaseId", ""),
         "po": d.get("po", ""),
         "supplier": d.get("supplier", ""),
+        **{field: d.get(field, "") for field in CONTACT_FIELDS},
         "date": d.get("date", ""),
         "code": d.get("code", ""),
         "make": d.get("make", ""),
@@ -495,6 +499,24 @@ def list_po_groups():
         return jsonify({"success": False, "message": f"Failed to fetch PO groups: {exc}"}), 500
 
 
+def _remember_supplier(record):
+    """Keep the supplier list's contact details current; never fails the PO save."""
+    try:
+        remember_contact(record.get("supplier"), {k: record.get(k) for k in CONTACT_FIELDS})
+    except Exception:
+        pass
+
+
+@podetails_bp.route("/po-details/supplier-contacts", methods=["GET"])
+@roles_required("admin", "coadmin", "production_incharge")
+def list_supplier_contacts():
+    """Saved contact details per supplier, to fill in the PO form."""
+    try:
+        return jsonify({"success": True, "suppliers": contact_directory()}), 200
+    except Exception as exc:
+        return jsonify({"success": False, "message": f"Failed to load supplier contacts: {exc}"}), 500
+
+
 # ----------------------------------------------------------------------
 # CREATE PO Detail
 # ----------------------------------------------------------------------
@@ -520,6 +542,7 @@ def create_po_detail():
         record["createdAt"] = created_at
         record["updatedAt"] = created_at
         doc_ref.set(record)
+        _remember_supplier(record)
         invalidate_read_cache()
         return jsonify({
             "success": True,
@@ -610,6 +633,11 @@ def update_po_detail(detail_id):
 
     existing_data = existing_doc.to_dict() or {}
 
+    try:
+        update_fields.update(clean_contact(data, only_present=True))
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+
     # Recalculate totals if qty, rate, or gstRate changed
     if {"qty", "rate", "gstRate"}.intersection(update_fields):
         merged = {**existing_data, **update_fields}
@@ -624,6 +652,7 @@ def update_po_detail(detail_id):
         update_fields["updatedAt"] = datetime.now(timezone.utc)
         doc_ref.update(update_fields)
         updated_doc = doc_ref.get()
+        _remember_supplier(updated_doc.to_dict() or {})
         return jsonify({"success": True, "message": "PO Detail updated", "poDetail": _serialize(updated_doc)}), 200
     except Exception as exc:
         return jsonify({"success": False, "message": f"Failed to update PO Detail: {exc}"}), 500

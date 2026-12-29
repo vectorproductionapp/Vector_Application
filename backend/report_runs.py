@@ -17,6 +17,10 @@ Due
             week's send day (the configured weekday, or the next working day
             when that is a holiday), and the time is at or after the
             configured weekly send time.
+    Calibration: the reminder is on and the time is at or after its own send
+            time (every day). The build then decides whether any device
+            needs a reminder; a day with none, or with no recipients, is
+            recorded as done without an email (calibration_alerts.py).
     Times are compared as "now >= send time", never as an exact minute, so a
     late or skipped scheduler tick still sends at the next one.  A send time
     in the last minutes of a day (e.g. 23:55) is first reached by the 00:00
@@ -54,6 +58,8 @@ from datetime import date, datetime, timedelta, timezone
 from firebase_admin import firestore
 from flask import Blueprint, jsonify, request
  
+import activity_log
+import calibration_alerts
 import daily_report
 import weekly_stock_report
 from firebase_config import db
@@ -78,7 +84,8 @@ SENDING_STALE_AFTER = timedelta(minutes=10)
 # mail but reported an error.
 RETRY_AFTER = timedelta(minutes=5)
 MAX_ATTEMPTS = 6
-REPORT_NAMES = ("daily", "weekly")
+REPORT_NAMES = ("daily", "weekly", "calibration")
+REPORT_LABELS = {"daily": "Daily report", "weekly": "Weekly stock report", "calibration": "Calibration reminder"}
  
 # How far back a run still sends the previous day's email (covers send times
 # just before midnight, plus one missed scheduler tick).
@@ -185,9 +192,52 @@ def build_weekly(now, settings, period_key):
     return subject, html, text, [attachment], state
  
  
+def calibration_due(now, settings, store=None):
+    """Once a day at the calibration send time, on the ticked days of the week.
+
+    A skipped day loses nothing: the next send day lists every device still due.
+    """
+    if not settings.get("enabled"):
+        return None, "disabled"
+    if not calibration_alerts.is_send_day(now.date(), settings):
+        return None, "not a send day"
+    if now < _due_at(now.date(), settings.get("send_time") or "09:00"):
+        return None, "not yet time"
+    return f"calibration_{now.date().isoformat()}", None
+
+
+def build_calibration(now, settings, period_key):
+    """Today's reminder, or a NothingToSend when no device is due / no one to send to."""
+    today = date.fromisoformat(period_key.split("_", 1)[1])
+    month, daily = calibration_alerts.reminders_for(calibration_alerts._all_devices(), today)
+    if not month and not daily:
+        return NothingToSend("no device due")
+    recipients = calibration_alerts.recipients(settings)
+    if not recipients:
+        return NothingToSend("no recipients")
+    subject, html, text = calibration_alerts.build_email(month, daily, today)
+    state = {"last_sent_date": today.isoformat(), "_month_noticed": month}
+    return subject, html, text, [], state, recipients
+
+
+class NothingToSend:
+    """A due report with nothing in it today: recorded as done, no email."""
+
+    def __init__(self, reason):
+        self.reason = reason
+
+
 REPORTS = {
     "daily": {"due": daily_due, "build": build_daily, "state_ref": lambda: daily_report.STATE_REF},
     "weekly": {"due": weekly_due, "build": build_weekly, "state_ref": lambda: weekly_stock_report.STATE_REF},
+    "calibration": {
+        "due": calibration_due,
+        "build": build_calibration,
+        "state_ref": lambda: calibration_alerts.STATE_REF,
+        # Its own on/off, time and recipients, not the daily report's.
+        "settings": lambda: calibration_alerts.load_settings(),
+        "after_send": lambda state: calibration_alerts.mark_month_noticed(state.get("_month_noticed")),
+    },
 }
  
  
@@ -267,9 +317,12 @@ def run_report(name, now, settings, store, session):
     started = time.perf_counter()
     spec = REPORTS[name]
     result = {"report": name, "due": False, "sent": False, "skippedReason": None}
-    recipients = list(settings.get("recipients") or [])
+    recipients = []
     failed = False
     try:
+        if spec.get("settings"):
+            settings = spec["settings"]()
+        recipients = list(settings.get("recipients") or [])
         period_key, reason = spec["due"](now, settings, store)
         if not period_key:
             result["skippedReason"] = reason
@@ -283,7 +336,15 @@ def run_report(name, now, settings, store, session):
             return result, False
  
         try:
-            subject, html, text, attachments, state = spec["build"](now, settings, period_key)
+            built = spec["build"](now, settings, period_key)
+            if isinstance(built, NothingToSend):
+                # Checked for today; nothing to send until tomorrow's run.
+                store.mark_sent(period_key, 0, now_utc)
+                result["skippedReason"] = built.reason
+                return result, False
+            subject, html, text, attachments, state, *extra = built
+            if extra:
+                recipients = list(extra[0])
             session.send(recipients, subject, html, text, attachments=attachments)
         except Exception as exc:
             failed = True
@@ -296,6 +357,12 @@ def run_report(name, now, settings, store, session):
  
         sent_at = datetime.now(timezone.utc)
         store.mark_sent(period_key, len(recipients), sent_at)
+        if spec.get("after_send"):
+            try:
+                spec["after_send"](state)
+            except Exception:
+                log.warning("report %s: follow-up after sending failed", name, exc_info=True)
+        state = {key: value for key, value in state.items() if not key.startswith("_")}
         _update_page_status(spec, {
             **state,
             "last_status": "sent",
@@ -304,6 +371,11 @@ def run_report(name, now, settings, store, session):
             "last_error": "",
         })
         result["sent"] = True
+        activity_log.record_system(
+            "email", "Reports & Reminders",
+            f"{REPORT_LABELS.get(name, name)} email sent to {len(recipients)} recipient{'' if len(recipients) == 1 else 's'}",
+            {"report": name, "period": period_key, "recipients": len(recipients)},
+        )
         return result, False
     finally:
         # Runs every minute: log only runs where something was due, so the
@@ -365,7 +437,7 @@ def start_local_ticker(interval_seconds=60):
             time.sleep(interval_seconds)
  
     threading.Thread(target=loop, name="local-report-ticker", daemon=True).start()
-    log.info("local report ticker started: checks daily/weekly emails every %ss", interval_seconds)
+    log.info("local report ticker started: checks daily/weekly/calibration emails every %ss", interval_seconds)
  
  
 # ---------------------------------------------------------------------------
@@ -464,7 +536,7 @@ def run_reports_hook():
         return denied
     which = str(request.args.get("report") or "all").strip().lower()
     if which != "all" and which not in REPORT_NAMES:
-        return jsonify({"success": False, "message": "report must be daily, weekly or all"}), 400
+        return jsonify({"success": False, "message": "report must be daily, weekly, calibration or all"}), 400
     names = REPORT_NAMES if which == "all" else (which,)
     try:
         results, failed = run_reports(names)

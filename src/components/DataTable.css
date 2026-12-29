@@ -158,6 +158,13 @@
   background: var(--accent-soft-bg);
   border-color: var(--accent);
 }
+.data-table-view-btn + .data-table-view-btn { margin-left: 6px; }
+.data-table-view-btn:disabled { opacity: 0.6; cursor: progress; }
+.data-table-view-btn.is-danger { color: var(--danger, #c2413a); }
+.data-table-view-btn.is-danger:hover:not(:disabled) {
+  background: rgba(194, 65, 58, 0.08);
+  border-color: var(--danger, #c2413a);
+}
 
 /* Empty cells print a dash (DataTable.jsx) so a missing value reads as
    "not entered" instead of an invisible blank space. */

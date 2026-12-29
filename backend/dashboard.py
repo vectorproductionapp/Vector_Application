@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from flask import Blueprint, jsonify, request
 
 from firebase_config import db
+from standby_state import standby_serials
 from auth_utils import roles_required
 from read_cache import cached_read
 from stockregister import _consumed_by_phase
@@ -552,6 +553,9 @@ def get_dashboard():
         # packed stock and QC-passed stock (packed or still pending) apart.
         in_stock_packed = 0
         in_stock_packing_pending = 0
+        # Lent out on standby: not sold, but not on the shelf either.
+        on_standby_serials = standby_serials()
+        in_stock_on_standby = 0
         for unit in kpi_docs:
             quantity = _number(unit.get("qty"))
             # Same rule as Daily Production and Finished Goods: a unit is stock
@@ -561,11 +565,13 @@ def get_dashboard():
             in_stock_added += quantity
             if str(unit.get("serial") or "").strip().casefold() in sold_serials:
                 in_stock_sold += quantity
+            elif str(unit.get("serial") or "").strip().casefold() in on_standby_serials:
+                in_stock_on_standby += quantity
             elif str(unit.get("packagingStatus") or "").strip().casefold() == "packed":
                 in_stock_packed += quantity
             else:
                 in_stock_packing_pending += quantity
-        in_stock = max(0, in_stock_added - in_stock_sold)
+        in_stock = max(0, in_stock_added - in_stock_sold - in_stock_on_standby)
 
         # Per-model QC and queue counts for the "First-pass yield by model"
         # and "Floor alerts" panels. Same units and rules as the cards above.
@@ -783,6 +789,7 @@ def get_dashboard():
                 "inStockSold": _display_number(in_stock_sold),
                 "inStockPacked": _display_number(in_stock_packed),
                 "inStockPackingPending": _display_number(in_stock_packing_pending),
+                "onStandby": _display_number(in_stock_on_standby),
                 "sold": _display_number(units_sold),
                 "salesValue": sales_value,
                 "defects": len(defect_docs),

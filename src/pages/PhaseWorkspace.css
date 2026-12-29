@@ -1,0 +1,22 @@
+/* Sub-tabs of an opened phase: same look as the Stock Register view switch. */
+.phase-subtabs {
+  display: inline-flex; align-self: flex-start; align-items: center; gap: 5px; padding: 5px;
+  border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--bg-surface);
+  max-width: 100%; overflow-x: auto;
+}
+
+.phase-subtab {
+  display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 18px;
+  border: 0; border-radius: var(--r-md); background: transparent; color: var(--text-secondary);
+  font: inherit; font-size: 12px; font-weight: 800; cursor: pointer; white-space: nowrap;
+  transition: background 150ms ease, color 150ms ease;
+}
+.phase-subtab:hover:not(.active) { background: var(--bg-table-stripe); color: var(--text-primary); }
+.phase-subtab.active { background: var(--accent); color: var(--accent-contrast); }
+.phase-subtab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (max-width: 640px) {
+  .phase-subtabs { display: flex; align-self: stretch; }
+  .phase-subtab { flex: 1 1 0; min-width: 0; justify-content: center; padding: 0 8px; font-size: 11.5px; white-space: normal; text-align: center; line-height: 1.15; }
+  .phase-subtab svg { display: none; }
+}

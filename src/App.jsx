@@ -148,6 +148,9 @@ import BOQ from "./pages/Model";
 import PODetails from "./pages/PODetails";
 import Invoices from "./pages/Invoices";
 import StockRegister from "./pages/StockRegister";
+import StandbyStocks from "./pages/StandbyStocks";
+import Calibration from "./pages/Calibration";
+import Activity from "./pages/Activity";
 import DailyProduction from "./pages/DailyProduction";
 import SaleRegister from "./pages/SaleRegister";
 import DefectiveUnits from "./pages/DefectiveUnits";
@@ -363,6 +366,14 @@ function AppShell() {
               }
             />
             <Route
+              path="/standby-stocks"
+              element={
+                <ProtectedRoute allowedRoles={["admin", "coadmin", "production_incharge"]}>
+                  <StandbyStocks />
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="/production"
               element={
                 <ProtectedRoute allowedRoles={["admin", "coadmin", "production_incharge", "user"]}>
@@ -387,10 +398,26 @@ function AppShell() {
               }
             />
             <Route
+              path="/calibration"
+              element={
+                <ProtectedRoute allowedRoles={["admin", "coadmin", "production_incharge"]}>
+                  <Calibration />
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="/documents"
               element={
                 <ProtectedRoute allowedRoles={["admin", "coadmin", "production_incharge"]}>
                   <DocumentsCenter />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/activity"
+              element={
+                <ProtectedRoute allowedRoles={["admin"]}>
+                  <Activity />
                 </ProtectedRoute>
               }
             />

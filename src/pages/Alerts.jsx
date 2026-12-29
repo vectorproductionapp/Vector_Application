@@ -8,6 +8,8 @@ import {
 import api from "../components/Api";
 import DatePicker from "../components/DatePicker";
 import confirmRemove from "../utils/confirmRemove";
+import SupplierMailSettings from "../components/SupplierMailSettings";
+import CalibrationReminderSettings from "../components/CalibrationReminderSettings";
 import "./Alerts.css";
 
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL || "";
@@ -877,6 +879,11 @@ export default function Alerts() {
       </section>
         </>
       )}
+
+      {/* Not tied to the holiday calendar: supplier mails go on save, calibration has its own days. */}
+      <SupplierMailSettings />
+
+      <CalibrationReminderSettings />
 
       {preview && createPortal(
         <div className="alerts-modal-overlay" onClick={() => setPreview(null)}>

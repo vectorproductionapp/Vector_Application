@@ -27,6 +27,14 @@ from documents import documents_bp
 from daily_report import daily_report_bp
 from report_runs import reports_bp
 from weekly_stock_report import weekly_stock_report_bp
+from standby import standby_bp
+from rm_testing import rm_testing_bp
+from materials_rejected import materials_rejected_bp
+from supplier_rating import supplier_rating_bp
+from calibration import calibration_bp
+from supplier_mail import supplier_mail_bp
+from calibration_alerts import calibration_alerts_bp
+from activity_log import activity_bp, record_request as record_activity
 
 # Writes that change no business data: no cache drop, no live notice.
 NON_DATA_WRITE_PREFIXES = (
@@ -106,6 +114,11 @@ def create_app():
             )
         return response
 
+    @app.after_request
+    def _record_activity(response):
+        # Who did what, for the admin Activity tab (never fails the request).
+        return record_activity(response)
+
     @app.get("/health")
     def health_check():
         return {"status": "ok"}, 200
@@ -183,6 +196,14 @@ def create_app():
     app.register_blueprint(documents_bp)
     app.register_blueprint(daily_report_bp)
     app.register_blueprint(weekly_stock_report_bp)
+    app.register_blueprint(standby_bp)
+    app.register_blueprint(rm_testing_bp)
+    app.register_blueprint(materials_rejected_bp)
+    app.register_blueprint(supplier_rating_bp)
+    app.register_blueprint(calibration_bp)
+    app.register_blueprint(supplier_mail_bp)
+    app.register_blueprint(calibration_alerts_bp)
+    app.register_blueprint(activity_bp)
     app.register_blueprint(realtime_bp)
     # Report emails are sent by Cloud Scheduler calling /internal/reports/run;
     # nothing runs in the background.

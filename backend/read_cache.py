@@ -27,7 +27,8 @@ from functools import wraps
 from flask import Response, request
 
 # name -> seconds a cached response stays valid.
-MEMORY_TTL_SECONDS = {"dashboard": 45}
+MEMORY_TTL_SECONDS = {"dashboard": 45, "defect-part-options": 120,
+    "defect-sold-units": 120}
 MAX_ENTRIES = 200
 
 # Saves stamped up to this many seconds before a copy was computed still

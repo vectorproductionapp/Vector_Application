@@ -14,6 +14,7 @@ saleregister_bp = Blueprint("saleregister", __name__)
 sales_collection = db.collection("sale_register")
 customer_sales_collection = db.collection("customer_sales")
 assembly_collection = db.collection("assembly_units")
+standby_collection = db.collection("standby_units")
  
 REQUIRED_FIELDS = [
     "poNo", "clientPoDate", "client", "clientContact", "location", "model", "qty", "dispatch", "value",
@@ -202,6 +203,12 @@ def _reserved_serials(exclude_sale_id=None):
         if str(data.get("dispatch", "")).strip().casefold() == "cancelled":
             continue
         reserved.update(serial.casefold() for serial in _record_serials(data))
+    # A unit lent out on standby (Standby Stocks, not yet returned) cannot be sold.
+    for doc in standby_collection.stream():
+        data = doc.to_dict() or {}
+        serial = str(data.get("serial", "")).strip()
+        if serial and not str(data.get("actualReturnDate", "")).strip():
+            reserved.add(serial.casefold())
     return reserved
 
 
@@ -254,6 +261,8 @@ def _available_assembly_units(model_id="", model_name="", exclude_sale_id=None):
             "modelId": data.get("modelId", ""),
             "model": data.get("model", ""),
             "serial": serial,
+            "phaseId": data.get("phaseId", ""),
+            "phase": data.get("phase", ""),
             "stockStatus": "In Stock",
         })
 

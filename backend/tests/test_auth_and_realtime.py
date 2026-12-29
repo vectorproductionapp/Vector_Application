@@ -111,6 +111,16 @@ class ScopeRoutingTests(unittest.TestCase):
             "/sales": "sales",
             "/defect": "defectives",
             "/stock-register": "stock_register",
+            "/standby": "standby",
+            "/standby/abc": "standby",
+            "/rm-test-reports": "rm_test_reports",
+            "/rm-test-reports/abc": "rm_test_reports",
+            "/rejected-materials": "rejected_materials",
+            "/rejected-materials/abc": "rejected_materials",
+            "/supplier-ratings": "supplier_ratings",
+            "/supplier-ratings/abc": "supplier_ratings",
+            "/calibration": "calibration",
+            "/calibration/abc/renew": "calibration",
         }
         for path, expected in cases.items():
             with self.subTest(path=path):

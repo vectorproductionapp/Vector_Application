@@ -25,6 +25,8 @@ const cellContent = (column, row) => {
 export default function DataTable({
   columns, rows, onViewDetails, onSortChange, highlightCode,
   actionLabel = "View", actionHeader = "Details", actionIcon = null,
+  // Optional extra buttons after the row button: (row) => ReactNode.
+  renderExtraActions = null,
 }) {
   const [sort, setSort] = useState({ key: null, direction: null });
   const sortedRows = useMemo(() => sortRows(rows, columns, sort), [rows, columns, sort]);
@@ -112,6 +114,7 @@ export default function DataTable({
                     >
                       {actionIcon || <Eye size={16} />} {actionLabel}
                     </button>
+                    {renderExtraActions && renderExtraActions(r)}
                   </td>
                 )}
               </tr>

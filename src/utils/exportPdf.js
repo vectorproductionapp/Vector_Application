@@ -284,4 +284,149 @@ export async function exportQcReportToPdf({ model, serial, inspection, logoUrl, 
   doc.save(`qc-report-${safeSerial}.pdf`);
   return null;
 }
- 
+
+/** Image dimensions of a data URL, so a photo keeps its aspect ratio in the PDF. */
+function imageSize(dataUrl) {
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+    image.onerror = () => resolve(null);
+    image.src = dataUrl;
+  });
+}
+
+/**
+ * One defective unit as a printable PDF: its details, then its photos.
+ * fields:  [{ label, value }]  (already formatted for display)
+ * photos:  [{ url, name }]     images that cannot be fetched are listed by name
+ * files:   [string]            names of the non-image attachments
+ */
+export async function exportDefectReportToPdf({ title, subtitle, fields, photos = [], files = [], logoUrl, fileName }) {
+  const [pdfModules, logoResult] = await Promise.all([
+    loadQcPdfModules(),
+    loadImageAsDataUrl(logoUrl).then((dataUrl) => ({ dataUrl }), () => ({ dataUrl: null })),
+  ]);
+  const [{ jsPDF }, { default: autoTable }] = pdfModules;
+
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const bronze = [185, 130, 44];
+  const dark = [17, 24, 39];
+  const muted = [75, 85, 99];
+
+  let logoAdded = false;
+  if (logoResult.dataUrl) {
+    try {
+      doc.addImage(logoResult.dataUrl, "PNG", 14, 4.5, 13, 17.3);
+      logoAdded = true;
+    } catch (_) {
+      logoAdded = false;
+    }
+  }
+  if (!logoAdded) {
+    doc.setTextColor(...dark);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(16);
+    doc.text("VECTOR", 14, 17);
+  }
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(...muted);
+  doc.text(`Generated ${formatExportTimestamp()}`, pageWidth - 14, 17, { align: "right" });
+  doc.setDrawColor(...bronze);
+  doc.setLineWidth(0.6);
+  doc.line(14, 22, pageWidth - 14, 22);
+
+  doc.setTextColor(...dark);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(14);
+  doc.text(title || "DEFECTIVE UNIT REPORT", pageWidth / 2, 32, { align: "center" });
+  if (subtitle) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10);
+    doc.setTextColor(...muted);
+    doc.text(subtitle, pageWidth / 2, 38, { align: "center" });
+  }
+
+  const footer = () => {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+    doc.setTextColor(...muted);
+    doc.text(subtitle || title || "Defective Unit", 14, pageHeight - 8);
+    doc.text(`Page ${doc.getNumberOfPages()}`, pageWidth - 14, pageHeight - 8, { align: "right" });
+  };
+
+  autoTable(doc, {
+    startY: 44,
+    body: fields.map(({ label, value }) => [label, value === null || value === undefined || value === "" ? "-" : String(value)]),
+    theme: "grid",
+    styles: { font: "helvetica", fontSize: 9, cellPadding: 2.6, textColor: dark, lineColor: [209, 213, 219], valign: "top" },
+    columnStyles: {
+      0: { cellWidth: 52, fontStyle: "bold", fillColor: [249, 246, 238] },
+      1: { cellWidth: "auto" },
+    },
+    margin: { left: 14, right: 14, bottom: 16 },
+    didDrawPage: footer,
+  });
+
+  let y = (doc.lastAutoTable?.finalY || 60) + 10;
+  const heading = (text) => {
+    if (y > pageHeight - 30) { doc.addPage(); footer(); y = 20; }
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(...dark);
+    doc.text(text, 14, y);
+    y += 6;
+  };
+
+  // Photos: two per row, each kept to its aspect ratio.
+  const loaded = [];
+  const skipped = [];
+  for (const photo of photos) {
+    try {
+      const dataUrl = await loadImageAsDataUrl(photo.url);
+      const size = dataUrl && (await imageSize(dataUrl));
+      if (size) loaded.push({ ...photo, dataUrl, size });
+      else skipped.push(photo.name);
+    } catch (_) {
+      skipped.push(photo.name);
+    }
+  }
+  if (loaded.length) {
+    heading("Photos");
+    const gap = 6;
+    const boxW = (pageWidth - 28 - gap) / 2;
+    const boxH = 70;
+    loaded.forEach((photo, index) => {
+      const col = index % 2;
+      if (col === 0 && y + boxH > pageHeight - 16) { doc.addPage(); footer(); y = 20; }
+      const scale = Math.min(boxW / photo.size.width, boxH / photo.size.height);
+      const w = photo.size.width * scale;
+      const h = photo.size.height * scale;
+      const x = 14 + col * (boxW + gap);
+      try {
+        const format = /^data:image\/png/i.test(photo.dataUrl) ? "PNG" : "JPEG";
+        doc.addImage(photo.dataUrl, format, x + (boxW - w) / 2, y, w, h);
+      } catch (_) {
+        skipped.push(photo.name);
+      }
+      if (col === 1 || index === loaded.length - 1) y += boxH + gap;
+    });
+  }
+
+  const listed = [...files, ...skipped];
+  if (listed.length) {
+    heading("Other attachments");
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(...muted);
+    listed.forEach((name) => {
+      if (y > pageHeight - 16) { doc.addPage(); footer(); y = 20; }
+      doc.text(`- ${name}`, 16, y);
+      y += 5;
+    });
+  }
+
+  doc.save(`${sanitizeFileName(fileName || title || "defective-unit")}.pdf`);
+}
