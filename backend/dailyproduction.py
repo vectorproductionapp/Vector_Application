@@ -92,6 +92,11 @@ def _status_card_totals(entries):
     }
 
 
+# Marker in the per-serial status map for a unit out on standby.
+STANDBY_STATUS = "on standby"
+standby_collection = db.collection("standby_units")
+
+
 def _stock_status(data, sale_status_by_serial=None):
     """Mirror the Daily_Production Stock Status formula in the workbook."""
     if data.get("qc") != "Passed":
@@ -102,6 +107,8 @@ def _stock_status(data, sale_status_by_serial=None):
         return "Dispatched"
     if dispatch_status == "demo":
         return "Demo"
+    if dispatch_status == STANDBY_STATUS:
+        return "On Standby"
     # A unit is In Stock once it is packed, matching the dashboard's In Stock
     # card; a QC-passed unit still waiting to be packed says so instead.
     if str(data.get("packagingStatus") or "").strip().casefold() == "packed":
@@ -215,7 +222,16 @@ def _sale_statuses_for_serials(serials):
             docs_by_id[doc.id] = doc
         for doc in sales_collection.where(filter=FieldFilter("serialNumbers", "array_contains_any", batch)).stream():
             docs_by_id[doc.id] = doc
-    return _sale_statuses_by_serial(docs_by_id.values())
+    statuses = _sale_statuses_by_serial(docs_by_id.values())
+    # A unit lent out on standby (Standby Stocks, not yet returned) is not in
+    # stock either; a sale's own status still wins.
+    for start in range(0, len(serials), 30):
+        batch = serials[start:start + 30]
+        for doc in standby_collection.where(filter=FieldFilter("serial", "in", batch)).stream():
+            data = doc.to_dict() or {}
+            if not str(data.get("actualReturnDate") or "").strip():
+                statuses.setdefault(_serial_key(data.get("serial")), STANDBY_STATUS)
+    return statuses
 
 
 def _serialize(doc, sale_status_by_serial=None):
@@ -429,6 +445,40 @@ def _existing_serials(serials, exclude_id=None):
     return sorted(taken, key=str.casefold)
 
 
+def _clean_qc_by_serial(raw, serial_numbers):
+    """Per-serial QC results sent with a block of several units.
+
+    {serial: {qc, qcInspection, qcFailureHistory, qcBy, qcById}} -> keyed by
+    casefolded serial, only for serials in this block.  A Passed serial needs a
+    complete report; a Failed one keeps its failure history and no report.
+    """
+    if not isinstance(raw, dict) or not raw:
+        return {}
+    wanted = {serial.casefold(): serial for serial in serial_numbers}
+    out = {}
+    for key, entry in raw.items():
+        serial = wanted.get(str(key or "").strip().casefold())
+        if not serial or not isinstance(entry, dict):
+            continue
+        qc = entry.get("qc")
+        if qc not in ("Passed", "Failed"):
+            continue
+        report = entry.get("qcInspection") if qc == "Passed" else {}
+        if qc == "Passed" and not _qc_inspection_is_complete(report):
+            raise ValueError(f"Complete every QC inspection field for serial {serial} before marking it Passed")
+        history = entry.get("qcFailureHistory")
+        result = {
+            "qc": qc,
+            "qcInspection": report or {},
+            "qcFailureHistory": history if isinstance(history, list) else [],
+        }
+        for field in ("qcBy", "qcById"):
+            if str(entry.get(field) or "").strip():
+                result[field] = str(entry[field]).strip()
+        out[serial.casefold()] = result
+    return out
+
+
 @dailyproduction_bp.route("/assembly", methods=["POST"])
 @roles_required(*MANAGER_ROLES)
 def create_assembly_unit():
@@ -483,6 +533,11 @@ def create_assembly_unit():
         }), 400
  
     try:
+        qc_by_serial = _clean_qc_by_serial(data.get("qcBySerial"), serial_numbers)
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 400
+
+    try:
         created_at = datetime.now(timezone.utc)
         created_units = []
         # One assembler per serial number: the person who completed that unit.
@@ -505,6 +560,12 @@ def create_assembly_unit():
                     record["assembledById"] = entry["assembledById"]
             record["serial"] = serial
             record["qty"] = 1
+            own_qc = qc_by_serial.get(serial.casefold())
+            if own_qc:
+                # This serial's own QC report (Add form, block of several units).
+                record.update(own_qc)
+                if record["qc"] != "Passed":
+                    record.update({"packagingStatus": "", "packagedBy": "", "packagedById": ""})
             record["createdAt"] = created_at
             record["updatedAt"] = created_at
             # When QC / packaging happened, so the dashboard's per-user activity

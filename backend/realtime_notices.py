@@ -41,6 +41,11 @@ SCOPES_BY_PREFIX = (
     ("/sales", "sales"),
     ("/defect", "defectives"),
     ("/stock-register", "stock_register"),
+    ("/standby", "standby"),
+    ("/rm-test-reports", "rm_test_reports"),
+    ("/rejected-materials", "rejected_materials"),
+    ("/supplier-ratings", "supplier_ratings"),
+    ("/calibration", "calibration"),
 )
 
 # A phase's BOQ lives under /models/<model>/phases/<phase>/boq, and a phase

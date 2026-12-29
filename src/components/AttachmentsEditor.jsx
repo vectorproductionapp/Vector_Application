@@ -1,6 +1,6 @@
 import React, { useCallback, useRef, useState } from "react";
 import Swal from "sweetalert2";
-import { ExternalLink, File, FileText, ImagePlus, Loader2, Paperclip, Trash2 } from "lucide-react";
+import { Download, ExternalLink, File, FileText, ImagePlus, Loader2, Paperclip, Trash2 } from "lucide-react";
 import api from "./Api";
 import "./ImageAttachment.css";
 
@@ -72,6 +72,41 @@ export function openEntryInNewTab(entry) {
     return true;
   } catch {
     return false;
+  }
+}
+
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/**
+ * Save a stored file to the computer under its own name. A Storage URL is
+ * fetched first (a plain link would only open it); if the bucket refuses the
+ * fetch, the file opens in a new tab so it can still be saved from there.
+ */
+export async function downloadEntry(entry) {
+  const name = entryName(entry, "attachment");
+  try {
+    if (entry?.url) {
+      const response = await fetch(entry.url);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      saveBlob(await response.blob(), name);
+      return true;
+    }
+    if (entry?.data) {
+      saveBlob(await (await fetch(entry.data)).blob(), name);
+      return true;
+    }
+    return false;
+  } catch {
+    return openEntryInNewTab(entry);
   }
 }
 
@@ -160,6 +195,8 @@ export default function AttachmentsEditor({
   disabled = false,
   readOnly = false,
   compact = false,
+  // Show a Download button on every file.
+  downloadable = false,
 }) {
   const inputRef = useRef(null);
   const [error, setError] = useState("");
@@ -318,6 +355,29 @@ export default function AttachmentsEditor({
                     {shortKind(file)}
                     {kind !== "image" ? <ExternalLink size={12} /> : null}
                   </span>
+                  {downloadable && (
+                    <span
+                      className="attachment-download"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Download ${entryName(file)}`}
+                      title="Download this file"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        downloadEntry(file);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          downloadEntry(file);
+                        }
+                      }}
+                    >
+                      <Download size={14} />
+                      <span>Download</span>
+                    </span>
+                  )}
                   {!readOnly && (
                     <span
                       className="attachment-remove"

@@ -205,14 +205,11 @@
 }
 .production-form-grid, .production-form-grid * { box-sizing: border-box; }
 .production-form-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px 20px; align-items: start; width: 100%; }
-.production-form-grid > :nth-child(1) { order: 1; }
-.production-form-grid > :nth-child(2) { order: 2; }
-.production-form-grid > :nth-child(3) { order: 3; }
-.production-form-grid > :nth-child(7) { order: 4; }
-.production-form-grid > :nth-child(6) { order: 5; }
-.production-form-grid > :nth-child(5) { order: 6; }
-.production-form-grid > :nth-child(4) { order: 7; }
-.production-form-grid > :nth-child(n + 8) { order: 8; }
+/* Fields follow the work: assembly, then QC (status, done by), then packing
+   (status, packed by). In the Edit form Quantity (fixed once recorded) moves
+   down beside Remarks so QC and packing share one row. */
+.production-edit-grid > :nth-child(4) { order: 1; }
+.production-edit-grid > :nth-child(n + 9) { order: 2; }
 .production-field-span2 { grid-column: span 2; }
 
 .production-field {
@@ -495,4 +492,33 @@
 }
 .production-form-user-limited .production-field.is-user-editable > span::after {
   content: "  ✎ you can change this"; font-size: 10px; font-weight: 600; color: var(--accent); text-transform: none; letter-spacing: 0;
+}
+
+/* QC report for a block with several serial numbers: pick the serials a report is for. */
+.production-qc-serials {
+  margin-bottom: 16px; padding: 12px 14px; border: 1px solid var(--accent-soft-border);
+  border-radius: var(--r-md); background: var(--accent-soft-bg);
+}
+.production-qc-serials-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.production-qc-serials-head strong { display: block; font-size: 13px; color: var(--text-primary); }
+.production-qc-serials-head span { font-size: 12px; color: var(--text-secondary); }
+.production-qc-serial-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.production-qc-serial {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--bg-surface);
+  font-size: 12.5px; text-transform: none; letter-spacing: normal; color: var(--text-primary);
+}
+.production-qc-serial.is-selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--focus-ring); }
+.production-qc-serial input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+.production-qc-serial-no { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 600; }
+.production-qc-serial-state, .production-qc-serial-summary b {
+  padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  background: var(--bg-table-stripe); color: var(--text-secondary);
+}
+.production-qc-serial-state.is-passed, .production-qc-serial-summary b.is-passed { background: var(--color-success-bg, rgba(52, 184, 135, 0.16)); color: var(--color-success-text, #15803d); }
+.production-qc-serial-state.is-failed, .production-qc-serial-summary b.is-failed { background: var(--color-danger-bg, rgba(229, 83, 75, 0.14)); color: var(--color-danger-text, #b42318); }
+.production-qc-serial-summary { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.production-qc-serial-summary li {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: normal; color: var(--text-primary);
 }

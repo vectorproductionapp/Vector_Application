@@ -1,0 +1,100 @@
+/* Activity page (admin): today's cards, filters, and a day-grouped feed */
+.act-page { display: flex; flex-direction: column; gap: 14px; }
+
+.act-cards { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px; }
+.act-card {
+  position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  padding: 12px 16px; border: 1px solid var(--border); border-radius: var(--r-lg);
+  background: var(--bg-surface); box-shadow: var(--shadow-sm);
+}
+.act-card-icon {
+  position: absolute; top: 12px; right: 12px; display: grid; place-items: center; width: 28px; height: 28px;
+  border-radius: 8px; background: var(--accent-soft-bg); color: var(--accent-active, #8a6a00);
+}
+.act-card-label { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-secondary); padding-right: 32px; }
+.act-card-value { font-size: 22px; font-weight: 700; color: var(--text-primary); line-height: 1.2; }
+.act-card-note { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.act-card--total { border-color: var(--accent-soft-border); background: var(--accent-soft-bg); }
+.act-card--danger .act-card-value { color: var(--color-danger-text, #b42318); }
+.act-card--danger .act-card-icon { background: var(--color-danger-bg, rgba(229, 83, 75, 0.14)); color: var(--color-danger-text, #b42318); }
+
+.act-filters {
+  display: grid; grid-template-columns: 150px 150px minmax(200px, 1.4fr) minmax(160px, 1fr) minmax(150px, 1fr) auto;
+  gap: 12px; align-items: end; padding: 14px 16px;
+}
+.act-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.act-field > span { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-secondary); }
+.act-filter-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+
+.act-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 12px; box-sizing: border-box;
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-surface); color: var(--text-primary);
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+.act-btn:hover:not(:disabled) { border-color: var(--accent); }
+.act-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.act-btn--primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+.act-btn--primary:hover:not(:disabled) { background: var(--accent-hover); }
+
+.act-feed { padding: 6px 0; }
+.act-group + .act-group { border-top: 1px solid var(--border); }
+.act-day {
+  display: flex; align-items: center; gap: 8px; margin: 0; padding: 14px 18px 6px;
+  font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-secondary);
+}
+.act-day span { padding: 1px 8px; border-radius: 999px; background: var(--bg-table-stripe); font-size: 11px; color: var(--text-muted); }
+/* Timeline: a line down the left, a dot per entry, one card per entry. */
+.act-timeline { position: relative; list-style: none; margin: 0; padding: 4px 18px 14px 42px; display: flex; flex-direction: column; gap: 10px; }
+.act-timeline::before {
+  content: ""; position: absolute; left: 22px; top: 0; bottom: 14px; width: 2px;
+  background: var(--color-danger-bg, rgba(229, 83, 75, 0.25));
+}
+.act-item { position: relative; }
+.act-dot {
+  position: absolute; left: -25px; top: 50%; width: 10px; height: 10px; margin-top: -5px; border-radius: 50%;
+  background: var(--color-danger-text, #dc2626); box-shadow: 0 0 0 3px var(--bg-surface);
+}
+.act-card-row {
+  display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: 14px;
+  padding: 14px 18px; border: 1px solid var(--border); border-radius: var(--r-lg);
+  background: var(--bg-surface); box-shadow: var(--shadow-sm); transition: box-shadow 150ms ease, border-color 150ms ease;
+}
+.act-card-row:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); }
+.act-icon {
+  display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%;
+  background: var(--bg-table-stripe); color: #2563eb;
+}
+.act-icon--danger { color: var(--color-danger-text, #b42318); }
+.act-icon--accent { color: var(--accent-active, #8a6a00); }
+.act-icon--warning { color: var(--color-warning, #b45309); }
+.act-body { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.act-line { margin: 0; font-size: 14.5px; line-height: 1.45; color: var(--text-secondary); overflow-wrap: anywhere; }
+.act-line strong { color: var(--text-primary); font-weight: 700; }
+.act-sep { color: var(--text-muted); }
+.act-status {
+  padding: 1px 8px; border-radius: 6px; font-size: 11px; font-weight: 600;
+  background: var(--color-success-bg, rgba(52, 184, 135, 0.16)); color: var(--color-success-text, #15803d);
+  border: 1px solid rgba(21, 128, 61, 0.25);
+}
+.act-status.is-failed { background: var(--color-danger-bg, rgba(229, 83, 75, 0.14)); color: var(--color-danger-text, #b42318); border-color: rgba(180, 35, 24, 0.25); }
+.act-when { align-self: start; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-muted); white-space: nowrap; }
+
+.act-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 48px 16px; color: var(--text-secondary); text-align: center; }
+.act-empty h3 { margin: 0; color: var(--text-primary); font-size: 16px; }
+.act-empty p { margin: 0; }
+.act-pagination { padding: 4px 18px 10px; border-top: 1px solid var(--border); }
+
+@media (max-width: 1280px) {
+  .act-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .act-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .act-filter-actions { grid-column: 1 / -1; }
+}
+@media (max-width: 900px) {
+  .act-card-row { grid-template-columns: 40px minmax(0, 1fr); }
+  .act-when { grid-column: 2; }
+  .act-icon { width: 38px; height: 38px; }
+}
+@media (max-width: 640px) {
+  .act-cards, .act-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

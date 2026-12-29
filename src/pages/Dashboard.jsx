@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowUpRight, BadgeCheck, Boxes, ChevronDown, ChevronLeft, ChevronUp, CircleAlert, Expand, Factory, Flag, MapPin, Minimize2, ShieldCheck, TrendingUp, Truck } from "lucide-react";
+import { ArrowUpRight, BadgeCheck, Boxes, ChevronDown, ChevronLeft, ChevronUp, CircleAlert, Expand, Factory, Flag, MapPin, Minimize2, PackageCheck, ShieldCheck, TrendingUp, Truck } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -120,6 +120,8 @@ const KPI_TARGETS = {
   inStock: { path: "/stock", view: "finishedgoods", field: "status", value: "In Stock" },
   // Waiting for Packing: QC passed, not packed, not sold.
   qcStock: { path: "/stock", view: "finishedgoods", field: "status", value: "Awaiting Packing" },
+  // Units lent to customers on standby and not returned yet.
+  standby: { path: "/standby-stocks" },
   inProduction: { path: "/production", field: "stage", value: "In Production" },
   semiFinished: { path: "/production", field: "stage", value: "Semi Finished" },
   qcPassed: { path: "/production", field: "qc", value: "Passed" },
@@ -142,6 +144,7 @@ const ROUTE_ROLES = {
   "/sales": ["admin", "coadmin", "production_incharge"],
   "/stock": ["admin", "coadmin", "production_incharge"],
   "/defects": ["admin", "coadmin", "production_incharge"],
+  "/standby-stocks": ["admin", "coadmin", "production_incharge"],
 };
 
 // Stock Register's own tabs, so a card can open the right one.
@@ -258,11 +261,14 @@ function DashboardFilterSelect({ label, value, options, onChange }) {
 // A headline figure. When `to` is set the whole card is a link to the page
 // that owns the number; otherwise it stays a plain <article> so roles that
 // cannot open the target page keep a readable figure.
-function StatCard({ className, to, icon, iconClass, label, value, note }) {
+function StatCard({ className, to, icon, iconClass, label, value, note, footer }) {
   const body = (
     <>
       <span className={iconClass}>{icon}</span>
-      <div><small>{label}</small><strong>{value}</strong><em>{note}</em></div>
+      <div>
+        <small>{label}</small><strong>{value}</strong><em>{note}</em>
+        {footer && <span className="summary-card-footer">{footer}</span>}
+      </div>
     </>
   );
 
@@ -1770,14 +1776,19 @@ export default function Dashboard() {
   // Like the other cards, the notes describe what is counted.
   const inStockPacked = Number(liveKpis.inStockPacked ?? 0);
   const waitingForPacking = Number(liveKpis.inStockPackingPending ?? 0);
+  const onStandby = Number(liveKpis.onStandby ?? 0);
+  const standbyNote = "Lent to customers, not returned yet";
+  // The QC-passed units still to be packed, shown under the In Stock figure.
+  const packingFooter = (count) => (
+    <>Waiting for packing <b>{count ?? 0}</b></>
+  );
   const packedStockNote = "Packing completed, ready to dispatch";
-  const qcStockNote = "QC passed, packing not done yet";
   // "1 unit", not "1 units".
   const unitsLabel = (value) => `${value ?? 0} unit${Number(value ?? 0) === 1 ? "" : "s"}`;
   const selectedModelStats = [
     { label: "Total Unit", value: unitsLabel(completedModelKpis.total), note: "Production pipeline" },
-    { label: "In Stock", value: unitsLabel(completedModelKpis.inStockPacked), note: packedStockNote },
-    { label: "Waiting for Packing", value: unitsLabel(completedModelKpis.inStockPackingPending), note: qcStockNote },
+    { label: "In Stock", value: unitsLabel(completedModelKpis.inStockPacked), note: `${packedStockNote} · waiting for packing ${completedModelKpis.inStockPackingPending ?? 0}` },
+    { label: "On Standby", value: unitsLabel(completedModelKpis.onStandby), note: standbyNote },
     { label: "Sold Units", value: unitsLabel(completedModelKpis.sold), note: "Delivered" },
     { label: "Units in Production", value: unitsLabel(completedModelKpis.inProduction), note: "Active assembly" },
     { label: "QC Passed", value: unitsLabel(completedModelKpis.qcPassed), note: "Quality cleared" },
@@ -1905,8 +1916,8 @@ export default function Dashboard() {
             <StatCard className="summary-card summary-card--neutral" to={kpiTarget("total")} iconClass="summary-card-icon" icon={<Factory size={19} />} label="Total Unit" value={unitsLabel(liveKpis.total)} note="In production + semi finished + QC" />
             <StatCard className="summary-card summary-card--neutral" iconClass="summary-card-icon" icon={<Flag size={19} />} label={runningCard.label} value={runningCard.value} note={runningCard.note} />
             <StatCard className="summary-card summary-card--neutral" to={kpiTarget("firstPassYield")} iconClass="summary-card-icon" icon={<BadgeCheck size={19} />} label="First-pass yield" value={firstPassYield === null ? "—" : `${firstPassYield.toFixed(1)}%`} note={qcDecided ? `${qcPassedCount} passed · ${qcFailedCount} failed` : "No QC decisions yet"} />
-            <StatCard className="summary-card summary-card--success" to={kpiTarget("inStock")} iconClass="summary-card-icon" icon={<Boxes size={19} />} label="In Stock" value={unitsLabel(inStockPacked)} note={packedStockNote} />
-            <StatCard className="summary-card summary-card--success" to={kpiTarget("qcStock")} iconClass="summary-card-icon" icon={<ShieldCheck size={19} />} label="Waiting for Packing" value={unitsLabel(waitingForPacking)} note={qcStockNote} />
+            <StatCard className="summary-card summary-card--success" to={kpiTarget("inStock")} iconClass="summary-card-icon" icon={<Boxes size={19} />} label="In Stock" value={unitsLabel(inStockPacked)} note={packedStockNote} footer={packingFooter(waitingForPacking)} />
+            <StatCard className="summary-card summary-card--success" to={kpiTarget("standby")} iconClass="summary-card-icon" icon={<PackageCheck size={19} />} label="On Standby" value={unitsLabel(onStandby)} note={standbyNote} />
             <StatCard className="summary-card summary-card--success" to={kpiTarget("sold")} iconClass="summary-card-icon" icon={<Truck size={19} />} label="Sold Units" value={unitsLabel(liveKpis.sold)} note="Dispatch status delivered" />
           </> : <>
             <StatCard className="dashboard-hero-stat" to={kpiTarget("sold")} iconClass="dashboard-stat-icon" icon={<TrendingUp size={18} />} label="Total qty delivered" value={unitsLabel(salesKpis.sold)} note="Delivered sales" />

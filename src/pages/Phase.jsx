@@ -7,7 +7,8 @@ import CreateEntityModal from "../components/CreateEntityModal";
 import CardPagination, { useCardPagination } from "../components/CardPagination";
 import BulkUploadModal from "../components/BulkUploadModal";
 import { useHeaderSearch } from "../context/HeaderSearch";
-import BOQ, { withCalculatedFields } from "./Boq";
+import { withCalculatedFields } from "./Boq";
+import PhaseWorkspace from "./PhaseWorkspace";
 import { fmtINR } from "../data/mockData";
 // Phase reuses the shared card + toolbar classes (.model-grid, .model-card,
 // .model-toolbar-search), so it needs Model.css loaded explicitly rather than
@@ -681,7 +682,7 @@ export default function Phase({ model, onBack, readOnly = false }) {
   // Show BOQ page for the selected phase
   if (activePhase) {
     return (
-      <BOQ
+      <PhaseWorkspace
         model={model}
         phase={activePhase}
         modelId={model.id}

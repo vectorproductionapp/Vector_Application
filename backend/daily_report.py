@@ -37,6 +37,7 @@ from flask import Blueprint, jsonify, request
 from auth_utils import roles_required
 from dashboard import DISPATCHED_STATUSES, _display_number, _number, _sale_serials  # noqa: F401
 from firebase_config import db
+from standby_state import standby_serials
 from mailer import send_html_email
 
 logger = logging.getLogger("vector.daily_report")
@@ -325,7 +326,8 @@ def compute_report(report_day):
     sold_serials = set()
     for sale in delivered:
         sold_serials |= {serial.casefold() for serial in _sale_serials(sale)}
-    in_stock_added = in_stock_sold = in_stock_packed = 0
+    in_stock_added = in_stock_sold = in_stock_packed = on_standby = 0
+    standby = standby_serials()
     for unit in units:
         if _text(unit.get("qc")).casefold() != "passed":
             continue
@@ -333,6 +335,8 @@ def compute_report(report_day):
         in_stock_added += qty
         if _text(unit.get("serial")).casefold() in sold_serials:
             in_stock_sold += qty
+        elif _text(unit.get("serial")).casefold() in standby:
+            on_standby += qty  # lent out, back in stock once returned
         elif _text(unit.get("packagingStatus")).casefold() == "packed":
             in_stock_packed += qty
 
@@ -342,7 +346,7 @@ def compute_report(report_day):
         "total": total_in_production + total_semi + total_qc_passed + total_qc_failed + total_qc_inspection,
         "inStock": in_stock_packed,
         # QC passed, not sold, not packed yet (the dashboard's card).
-        "awaitingPacking": max(0, in_stock_added - in_stock_sold - in_stock_packed),
+        "awaitingPacking": max(0, in_stock_added - in_stock_sold - on_standby - in_stock_packed),
         "sold": sum(_number(s.get("qty")) for s in delivered),
         "inProduction": total_in_production,
         "semiFinished": total_semi,

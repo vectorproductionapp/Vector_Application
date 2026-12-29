@@ -2652,7 +2652,7 @@ setSavingRowIndex(rowIndex);
     );
     }
 
-export default function BOQ({ model, phase, modelId, phaseId, onBack, readOnly = false }) {
+export default function BOQ({ model, phase, modelId, phaseId, onBack, readOnly = false, subTabs = null }) {
   const [boq, setBoq] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -3168,6 +3168,9 @@ export default function BOQ({ model, phase, modelId, phaseId, onBack, readOnly =
           )}
         </div>
       </div>
+
+      {/* Phase sub-tabs (BOQ / Raw Materials Testing Reports / Supplier Rating) */}
+      {subTabs}
 
       {error && <p className="model-error">{error}</p>}
       {loading && <p className="page-loading">Loading BOQ...</p>}

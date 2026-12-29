@@ -380,8 +380,8 @@ class HookAuthTests(unittest.TestCase):
             response = self.client.post("/internal/reports/run", headers={"Authorization": "Bearer t"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(verify.call_args.kwargs["audience"], "https://vector-application-xyz.a.run.app")
-        self.assertEqual(self.ran, [("daily", "weekly")])
-        self.assertEqual(len(response.get_json()["results"]), 2)
+        self.assertEqual(self.ran, [("daily", "weekly", "calibration")])
+        self.assertEqual(len(response.get_json()["results"]), 3)
 
     def test_report_key_allows_a_manual_run_of_one_report(self):
         response = self.client.post("/internal/reports/run?report=daily", headers={"X-Report-Key": "manual-run-key"})

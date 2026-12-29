@@ -93,12 +93,57 @@ const createEmptyQcInspection = (verifiedBy = "") => ({
 // `qcBy` is the unit's "QC Done By". When given it always wins for Verified By,
 // so a report reopened after QC Done By was changed shows the new name. The
 // read-only view passes nothing and keeps what was saved.
-function normalizeQcInspection(report, qcBy = "") {
+// ---- One QC report per serial number (Add form, a block with 2+ serials) ----
+// `draft.qcBySerial` = { SERIAL: { qc, qcInspection, qcFailureHistory, qcBy, qcById } }.
+// The block's own qc / qcInspection summarise it: Passed while any serial
+// passed (so packing can be chosen; failed serials are never packed), and the
+// backend gives every serial its own result.
+function blockSerials(draft) {
+  return (draft?.serialNumbers || []).map((s) => String(s || "").trim().toUpperCase()).filter(Boolean);
+}
+function isMultiSerialBlock(draft) {
+  return blockSerials(draft).length > 1;
+}
+function serialQcResults(draft) {
+  const map = draft?.qcBySerial || {};
+  return blockSerials(draft).map((serial) => ({ serial, result: map[serial] || null }));
+}
+function summariseSerialQc(draft) {
+  const results = serialQcResults(draft).map((r) => r.result).filter(Boolean);
+  const passed = results.find((r) => r.qc === "Passed");
+  const failed = results.some((r) => r.qc === "Failed");
+  const next = {
+    ...draft,
+    qc: passed ? "Passed" : failed ? "Failed" : draft.qc,
+    qcInspection: passed ? passed.qcInspection : {},
+    qcFailureHistory: results.flatMap((r) => normalizeQcFailureHistory(r.qcFailureHistory)),
+  };
+  if (!passed) {
+    next.packagingStatus = "";
+    next.packagedBy = "";
+    next.packagedById = "";
+  }
+  return next;
+}
+
+// Who assembled the unit: its own Assembled By, else the first assembler of
+// its serial numbers (the add form records one per serial).
+function assemblerOf(record) {
+  const direct = String(record?.assembledBy || "").trim();
+  if (direct) return direct;
+  const first = Object.values(record?.assembledByMap || {}).find((entry) => String(entry?.assembledBy || "").trim());
+  return String(first?.assembledBy || "").trim();
+}
+
+// `assembledBy` fills an empty Checked By: the person who assembled the unit
+// checks it first; anyone can still be picked instead.
+function normalizeQcInspection(report, qcBy = "", assembledBy = "") {
   const source = report && typeof report === "object" ? report : {};
   const empty = createEmptyQcInspection(qcBy);
   return {
     ...empty,
     ...source,
+    checkedBy: String(source.checkedBy || "").trim() || String(assembledBy || "").trim(),
     verifiedBy: String(qcBy || "").trim() || source.verifiedBy || "",
     checks: { ...empty.checks, ...(source.checks || {}) },
   };
@@ -479,6 +524,12 @@ function validateAssemblyForm(values, { validateSerialList = true } = {}) {
   if (values.qc === "Passed" && !isQcInspectionComplete(values.qcInspection)) {
     return "Complete the QC inspection report before marking QC as Passed.";
   }
+  if ((values.qc === "Passed" || values.qc === "Failed") && isMultiSerialBlock(values)) {
+    const missing = serialQcResults(values).filter((r) => !r.result).map((r) => r.serial);
+    if (missing.length) {
+      return `Complete the QC report for serial number${missing.length === 1 ? "" : "s"} ${missing.join(", ")}.`;
+    }
+  }
   if (
     values.packagingStatus &&
     (values.qc !== "Passed" || !isQcInspectionComplete(values.qcInspection))
@@ -693,6 +744,8 @@ export default function DailyProduction() {
   const [qcInspectionTarget, setQcInspectionTarget] = useState(null);
   const [qcInspectionDraft, setQcInspectionDraft] = useState(createEmptyQcInspection());
   const [qcInspectionError, setQcInspectionError] = useState("");
+  // Serials the open QC report applies to (Add form, multi-serial block).
+  const [qcSerialSelection, setQcSerialSelection] = useState([]);
   const [qcInspectionSaving, setQcInspectionSaving] = useState(false);
 
   const [saving, setSaving] = useState(false);
@@ -1241,7 +1294,7 @@ export default function DailyProduction() {
     const { name, value } = event.target;
 
     if (name === "qc" && (value === "Passed" || value === "Failed")) {
-      setQcInspectionDraft(normalizeQcInspection(formValues.qcInspection, formValues.qcBy || currentUserName));
+      setQcInspectionDraft(normalizeQcInspection(formValues.qcInspection, formValues.qcBy || currentUserName, assemblerOf(formValues)));
       setQcInspectionError("");
       setQcInspectionTarget({ type: "form", previousQc: formValues.qc });
     }
@@ -1318,13 +1371,31 @@ export default function DailyProduction() {
     setItemDrafts((current) => current.filter((_, position) => position !== index));
   };
 
+  // Opens the QC report for an item block. With several serials it starts on
+  // the serials still without a report (all of them at first), pre-filled
+  // from the block's last report so the rest are quick to confirm.
+  const openItemQcReport = (index, draft, previousQc) => {
+    const serials = blockSerials(draft);
+    let selection = [];
+    let base = draft?.qcInspection;
+    let assembler = assemblerOf(draft);
+    if (serials.length > 1) {
+      const pending = serialQcResults(draft).filter((r) => !r.result).map((r) => r.serial);
+      selection = pending.length ? pending : serials;
+      base = draft?.qcLastReport || draft?.qcInspection;
+      assembler = (draft?.assembledByMap || {})[selection[0]]?.assembledBy || assembler;
+    }
+    setQcSerialSelection(selection);
+    setQcInspectionDraft(normalizeQcInspection(base, draft?.qcBy || currentUserName, assembler));
+    setQcInspectionError("");
+    setQcInspectionTarget({ type: "form", index, previousQc });
+  };
+
   const handleItemField = (index, field, value) => {
     setFormError("");
     if (field === "qc" && (value === "Passed" || value === "Failed")) {
       const current = itemDrafts[index];
-      setQcInspectionDraft(normalizeQcInspection(current?.qcInspection, current?.qcBy || currentUserName));
-      setQcInspectionError("");
-      setQcInspectionTarget({ type: "form", index, previousQc: current?.qc });
+      openItemQcReport(index, current, current?.qc);
     }
     updateItemDraft(index, (draft) => {
       const next = { ...draft, [field]: value };
@@ -1345,7 +1416,11 @@ export default function DailyProduction() {
         next.packagedBy = "";
         next.packagedById = "";
       }
-      if (field === "qc" && value !== "Passed") {
+      if (field === "qc" && value !== "Passed" && value !== "Failed") {
+        next.qcBySerial = {};
+        next.qcLastReport = null;
+      }
+      if (field === "qc" && value !== "Passed" && !(value === "Failed" && isMultiSerialBlock(draft))) {
         next.qcInspection = {};
         next.packagingStatus = "";
         next.packagedBy = "";
@@ -1376,7 +1451,9 @@ export default function DailyProduction() {
       if (previous && assembledByMap[previous]) {
         delete assembledByMap[previous];
       }
-      return { ...draft, serialNumbers, assembledByMap, serial: serialNumbers[0] || "" };
+      const qcBySerial = { ...(draft.qcBySerial || {}) };
+      delete qcBySerial[previous.trim().toUpperCase()];
+      return { ...draft, serialNumbers, assembledByMap, qcBySerial, serial: serialNumbers[0] || "" };
     });
   };
 
@@ -1447,6 +1524,14 @@ export default function DailyProduction() {
 
   const cancelQcInspection = () => {
     if (qcInspectionSaving) return;
+    // A block with per-serial reports keeps the ones already done.
+    const multiDraft = !isEditMode && qcInspectionTarget?.index != null ? itemDrafts[qcInspectionTarget.index] : null;
+    if (multiDraft && isMultiSerialBlock(multiDraft) && Object.keys(multiDraft.qcBySerial || {}).length) {
+      updateItemDraft(qcInspectionTarget.index, summariseSerialQc);
+      setQcInspectionTarget(null);
+      setQcInspectionError("");
+      return;
+    }
     if (qcInspectionTarget?.type === "form") {
       updateUnitUnderQc((current) => {
         const keepExistingPackaging = qcInspectionTarget.previousQc === "Passed" &&
@@ -1484,6 +1569,59 @@ export default function DailyProduction() {
     const qcDoneBy = verifiedByName
       ? { qcBy: verifiedByName, qcById: verifiedByUser?.id || "" }
       : {};
+
+    // Add form, block with several serials: this report is the result of
+    // the ticked serials only; the others keep theirs or are still to do.
+    const multiIndex = !isEditMode ? qcInspectionTarget?.index : null;
+    const multiDraft = multiIndex != null ? itemDrafts[multiIndex] : null;
+    if (qcInspectionTarget?.type === "form" && multiDraft && isMultiSerialBlock(multiDraft)) {
+      const selected = qcSerialSelection.filter((serial) => blockSerials(multiDraft).includes(serial));
+      if (!selected.length) {
+        setQcInspectionError("Tick at least one serial number this report is for.");
+        return;
+      }
+      const failureEntry = failedItems.length ? buildQcFailureEntry(qcInspectionDraft) : null;
+      const qcBySerial = { ...(multiDraft.qcBySerial || {}) };
+      selected.forEach((serial) => {
+        const previous = qcBySerial[serial] || {};
+        qcBySerial[serial] = {
+          qc: failureEntry ? "Failed" : "Passed",
+          qcInspection: failureEntry ? {} : completedReport,
+          qcFailureHistory: failureEntry
+            ? [...normalizeQcFailureHistory(previous.qcFailureHistory), failureEntry]
+            : normalizeQcFailureHistory(previous.qcFailureHistory),
+          ...qcDoneBy,
+        };
+      });
+      const nextDraft = summariseSerialQc({
+        ...multiDraft,
+        ...qcDoneBy,
+        qcBySerial,
+        qcLastReport: { ...qcInspectionDraft },
+      });
+      updateItemDraft(multiIndex, () => nextDraft);
+      const pending = serialQcResults(nextDraft).filter((r) => !r.result).map((r) => r.serial);
+      if (pending.length) {
+        // Straight on to the next serials, pre-filled from this report.
+        setQcSerialSelection(pending);
+        setQcInspectionDraft(normalizeQcInspection(
+          qcInspectionDraft, nextDraft.qcBy || currentUserName,
+          (nextDraft.assembledByMap || {})[pending[0]]?.assembledBy || assemblerOf(nextDraft),
+        ));
+        setQcInspectionError("");
+        setQcInspectionTarget({ type: "form", index: multiIndex, previousQc: nextDraft.qc });
+        return;
+      }
+      setQcInspectionTarget(null);
+      setQcInspectionError("");
+      const results = serialQcResults(nextDraft);
+      const passedCount = results.filter((r) => r.result?.qc === "Passed").length;
+      await swalSuccess(
+        "QC Reports Completed",
+        `${passedCount} of ${results.length} serial numbers passed. Save the Assembly Unit to keep the reports.`
+      );
+      return;
+    }
 
     if (qcInspectionTarget?.type === "form") {
       if (failedItems.length) {
@@ -2047,6 +2185,15 @@ export default function DailyProduction() {
       : qcInspectionTarget?.row?.qcFailureHistory
   );
   const qcFailureOnlyView = qcReportReadOnly && !isQcInspectionComplete(qcInspectionTarget?.row?.qcInspection);
+  // Add form, block with 2+ serials: the report has a serial picker.
+  const qcPopupBlock = !isEditMode && qcInspectionTarget?.type === "form" && qcInspectionTarget?.index != null
+    ? itemDrafts[qcInspectionTarget.index]
+    : null;
+  const qcPopupSerials = qcPopupBlock && isMultiSerialBlock(qcPopupBlock) ? serialQcResults(qcPopupBlock) : [];
+  const toggleQcSerial = (serial) => {
+    setQcSerialSelection((current) => (current.includes(serial) ? current.filter((s) => s !== serial) : [...current, serial]));
+    setQcInspectionError("");
+  };
   const qcDraftFailureCount = getFailedQcItems(qcInspectionDraft).length;
 
   // "Verified By" is picked from the user list. Its stored value is a name, so
@@ -2511,7 +2658,7 @@ export default function DailyProduction() {
               {/* Edit mode keeps the single-record form; Add mode is a list of
                   unit blocks that share the header above. */}
               {isEditMode ? (
-                <div className="production-form-grid">
+                <div className="production-form-grid production-edit-grid">
                   <label className={`production-field${userEditable("stage") ? " is-user-editable" : ""}`}>
 <span>Assembly Status <span className="production-required-asterisk">*</span></span>
 <StatusDropdown
@@ -2599,7 +2746,7 @@ export default function DailyProduction() {
                       type="button"
                       className={`production-qc-report-trigger${isQcInspectionComplete(formValues.qcInspection) ? " complete" : ""}`}
                       onClick={() => {
-                        setQcInspectionDraft(normalizeQcInspection(formValues.qcInspection, formValues.qcBy || currentUserName));
+                        setQcInspectionDraft(normalizeQcInspection(formValues.qcInspection, formValues.qcBy || currentUserName, assemblerOf(formValues)));
                         setQcInspectionError("");
                         setQcInspectionTarget({ type: "form", previousQc: formValues.qc });
                       }}
@@ -2808,16 +2955,16 @@ export default function DailyProduction() {
                                 className={`production-qc-report-trigger${
                                   isQcInspectionComplete(draft.qcInspection) ? " complete" : ""
                                 }`}
-                                onClick={() => {
-                                  setQcInspectionDraft(
-                                    normalizeQcInspection(draft.qcInspection, draft.qcBy || currentUserName)
-                                  );
-                                  setQcInspectionError("");
-                                  setQcInspectionTarget({ type: "form", index, previousQc: draft.qc });
-                                }}
+                                onClick={() => openItemQcReport(index, draft, draft.qc)}
                               >
                                 {isQcInspectionComplete(draft.qcInspection) ? <Check size={14} /> : null}
-                                {isQcInspectionComplete(draft.qcInspection)
+                                {isMultiSerialBlock(draft)
+                                  ? (() => {
+                                      const results = serialQcResults(draft);
+                                      const done = results.filter((r) => r.result).length;
+                                      return done === results.length ? "QC reports completed" : `Complete QC reports (${done} of ${results.length} done)`;
+                                    })()
+                                  : isQcInspectionComplete(draft.qcInspection)
                                   ? "QC report completed"
                                   : normalizeQcFailureHistory(draft.qcFailureHistory).length
                                     ? `Retry QC / View ${
@@ -2829,6 +2976,16 @@ export default function DailyProduction() {
                                       }`
                                     : "Complete QC report"}
                               </button>
+                            )}
+                            {isMultiSerialBlock(draft) && (draft.qc === "Passed" || draft.qc === "Failed") && (
+                              <ul className="production-qc-serial-summary">
+                                {serialQcResults(draft).map(({ serial, result }) => (
+                                  <li key={serial}>
+                                    <span>{serial}</span>
+                                    <b className={`is-${(result?.qc || "pending").toLowerCase()}`}>{result?.qc || "Pending"}</b>
+                                  </li>
+                                ))}
+                              </ul>
                             )}
                           </label>
 
@@ -2948,10 +3105,40 @@ export default function DailyProduction() {
 
             <div className="production-qc-body">
               {!qcFailureOnlyView && <>
+                {qcPopupSerials.length > 0 && (
+                  <section className="production-qc-serials" aria-label="Serial numbers in this report">
+                    <div className="production-qc-serials-head">
+                      <div>
+                        <strong>Serial numbers in this report</strong>
+                        <span>Tick the units this result is for. Untick any that need their own report; it opens next, pre-filled.</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="production-qc-mark-all"
+                        onClick={() => setQcSerialSelection(
+                          qcSerialSelection.length === qcPopupSerials.length ? [] : qcPopupSerials.map((r) => r.serial)
+                        )}
+                      >
+                        <Check size={15} /> {qcSerialSelection.length === qcPopupSerials.length ? "Clear all" : "Select all"}
+                      </button>
+                    </div>
+                    <div className="production-qc-serial-list">
+                      {qcPopupSerials.map(({ serial, result }) => (
+                        <label key={serial} className={`production-qc-serial${qcSerialSelection.includes(serial) ? " is-selected" : ""}`}>
+                          <input type="checkbox" checked={qcSerialSelection.includes(serial)} onChange={() => toggleQcSerial(serial)} />
+                          <span className="production-qc-serial-no">{serial}</span>
+                          <span className={`production-qc-serial-state is-${(result?.qc || "pending").toLowerCase()}`}>
+                            {result?.qc || "Pending"}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </section>
+                )}
                 <div className="production-qc-meta-grid">
                   <label><span>Make</span><input value="Vector" readOnly /></label>
                 <label><span>Model</span><input value={(qcInspectionTarget.type === "form" ? formValues.model : qcInspectionTarget.row?.model) || ""} readOnly /></label>
-                <label><span>Serial No.</span><input value={(qcInspectionTarget.type === "form" ? (qcUnitSerial || formValues.serial) : qcInspectionTarget.row?.serial) || ""} readOnly /></label>
+                <label><span>Serial No.</span><input value={(qcPopupSerials.length ? qcSerialSelection.join(", ") : qcInspectionTarget.type === "form" ? (qcUnitSerial || formValues.serial) : qcInspectionTarget.row?.serial) || ""} readOnly /></label>
                   <label>
                     <span>QC Inspection Date <b>*</b></span>
                     {/* The calendar portals to <body>, so it has to clear the QC
