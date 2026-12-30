@@ -133,7 +133,8 @@ const emptyDefectForm = {
   phase: "",
   endUserClient: "",
   endUserLocation: "",
-  part: "",
+  part: "", // the picked parts joined with ", " (kept for table, search and PDF)
+  parts: [],
   problem: "",
   observations: "",
   solution: "",
@@ -148,7 +149,7 @@ const REQUIRED_FIELDS = [
   { name: "date", label: "Date Reported" },
   { name: "model", label: "Model" },
   { name: "serial", label: "Serial No" },
-  { name: "part", label: "Defective Part" },
+  { name: "part", label: "Defective Parts (add at least one)" },
   { name: "problem", label: "Problem Identified" },
   { name: "observations", label: "Observations" },
   { name: "solution", label: "Solution Provided" },
@@ -469,11 +470,27 @@ export default function DefectiveUnits() {
       seen.add(value.toLowerCase());
       options.push({ value, label: item.make ? `${value} · ${item.make}` : value });
     });
-    // A saved or typed part that is not a BOQ item still shows.
-    const current = String(formValues.part || "").trim();
-    if (current && !seen.has(current.toLowerCase())) options.unshift({ value: current, label: current });
-    return options;
-  }, [partItems, formValues.part]);
+    // Parts already on the unit are listed as chips, so the dropdown offers the rest.
+    const picked = new Set((formValues.parts || []).map((part) => part.toLowerCase()));
+    return options.filter((option) => !picked.has(option.value.toLowerCase()));
+  }, [partItems, formValues.parts]);
+
+  const addPart = (value) => {
+    const text = String(value || "").trim();
+    if (!text) return;
+    setFormValues((prev) => {
+      const current = prev.parts || [];
+      if (current.some((part) => part.toLowerCase() === text.toLowerCase())) return prev;
+      const parts = [...current, text];
+      return { ...prev, parts, part: parts.join(", ") };
+    });
+  };
+
+  const removePart = (index) =>
+    setFormValues((prev) => {
+      const parts = (prev.parts || []).filter((_, i) => i !== index);
+      return { ...prev, parts, part: parts.join(", ") };
+    });
 
   // ---------- Bulk select / delete (same pattern as Daily Production /
   // Invoices) ----------
@@ -678,7 +695,8 @@ export default function DefectiveUnits() {
 
   const openEditModal = (row) => {
     setIsEditMode(true);
-    const initialValues = { ...emptyDefectForm, ...row, attachment: [] };
+    const parts = Array.isArray(row.parts) && row.parts.length ? row.parts : row.part ? [row.part] : [];
+    const initialValues = { ...emptyDefectForm, ...row, parts, part: parts.join(", "), attachment: [] };
     initialFormValuesRef.current = initialValues;
     setFormValues(initialValues);
     // Seed the edit form with what is already stored so each file can be kept
@@ -812,6 +830,9 @@ export default function DefectiveUnits() {
       Object.entries(formValues).forEach(([key, value]) => {
         if (key === "attachment") {
           value.forEach((file) => body.append("attachment", file));
+        } else if (key === "parts") {
+          // Form-data has no lists, so the parts travel as a JSON array.
+          body.append("parts", JSON.stringify(value || []));
         } else if (key !== "id") {
           body.append(key, value);
         }
@@ -1288,12 +1309,32 @@ export default function DefectiveUnits() {
                 </label>
                 <h3 className="defect-form-section">Defect Details</h3>
                 <div className="defect-field defect-field-span2">
-                  <span>Defective Part</span>
+                  <span>
+                    Defective Parts
+                    {formValues.parts?.length > 0 && <em className="defect-parts-count">{formValues.parts.length}</em>}
+                  </span>
+                  {formValues.parts?.length > 0 && (
+                    <div className="defect-parts-chips">
+                      {formValues.parts.map((part, index) => (
+                        <span className="defect-part-chip" key={`${part}-${index}`}>
+                          {part}
+                          <button
+                            type="button"
+                            onClick={() => removePart(index)}
+                            aria-label={`Remove ${part}`}
+                            title="Remove this part"
+                          >
+                            <X size={13} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <SearchableSelect
                     options={partOptions}
-                    value={formValues.part}
-                    onChange={(part) => setFormValues((prev) => ({ ...prev, part }))}
-                    placeholder="Select item, or type a part"
+                    value=""
+                    onChange={addPart}
+                    placeholder={formValues.parts?.length ? "Add another part..." : "Select item, or type a part"}
                     loading={partsLoading}
                     emptyMessage="No matching item. Type to use your own text"
                     allowCustomValue

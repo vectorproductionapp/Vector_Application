@@ -20,6 +20,7 @@ import { applyColumnFormulas, applyDateColumnFormats, toDateCellDate } from "../
 import ImageStrip from "../components/ImageStrip";
 import "../components/ImageAttachment.css";
 import StatusDropdown from "../components/StatusDropdown";
+import PhaseBulkEditor from "../components/PhaseBulkEditor";
 import { formatDate } from "../utils/date";
 import DatePicker from "../components/DatePicker";
 import DateRangeFilter from "../components/DateRangeFilter";
@@ -2546,6 +2547,242 @@ export default function PODetails() {
     [phaseCards, selectedModelKey, selectedPhaseId, selectedPhase]
   );
 
+  // ---- Edit PO Details: every PO of the phase in one popup, like Edit BOQ ----
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const bulkRenamedRef = useRef(false);
+
+  // BOQ items of the phase, for the Item Code dropdown and its autofill.
+  const [bulkBoqItems, setBulkBoqItems] = useState([]);
+  const [bulkBoqLoading, setBulkBoqLoading] = useState(false);
+
+  const bulkItemCodeOptions = useMemo(
+    () =>
+      bulkBoqItems
+        .filter((item) => item.code)
+        .map((item) => ({ value: item.code, label: item.desc ? `${item.code} — ${item.desc}` : item.code })),
+    [bulkBoqItems]
+  );
+
+  const poBulkHeaderFields = useMemo(
+    () => [
+      { key: "phase", label: "Phase", readOnly: true },
+      { key: "po", label: "PO No", required: true, placeholder: "e.g. PO-4521" },
+      {
+        key: "supplier",
+        label: "Supplier",
+        type: "select",
+        options: supplierOptions,
+        allowCustom: true,
+        placeholder: "Select or enter supplier",
+        emptyMessage: "Type a supplier name to add it",
+      },
+      { key: "date", label: "PO Date", type: "date", required: true },
+    ],
+    [supplierOptions]
+  );
+
+  const poBulkHeaderSections = useMemo(
+    () => [
+      {
+        title: "Supplier Details",
+        note: "Filled in from the last PO of this supplier · all optional",
+        fields: SUPPLIER_CONTACT_FIELDS.map(({ key, label, placeholder }) => ({ key, label, placeholder })),
+      },
+    ],
+    []
+  );
+
+  const poBulkLineFields = useMemo(
+    () => [
+      {
+        key: "code",
+        label: "Item Code",
+        type: "select",
+        required: true,
+        options: bulkItemCodeOptions,
+        loading: bulkBoqLoading,
+        placeholder: "Select Item Code",
+        emptyMessage: "No BOQ items in this phase",
+      },
+      { key: "make", label: "Make", readOnly: true, placeholder: "Auto-filled from BOQ" },
+      { key: "model", label: "Model", readOnly: true, placeholder: "Auto-filled from BOQ" },
+      { key: "qty", label: "Qty Ordered", type: "number", required: true, placeholder: "e.g. 10" },
+      { key: "rate", label: "Unit Rate", readOnly: true, required: true, placeholder: "Auto-filled from BOQ" },
+      { key: "gstRate", label: "GST %", type: "number", placeholder: "e.g. 18" },
+      { key: "desc", label: "Item Description", readOnly: true, required: true, wide: true, placeholder: "Auto-filled from BOQ" },
+      { key: "expectedDeliveryDate", label: "Expected Delivery Date", type: "date", required: true },
+      {
+        key: "status",
+        label: "Status",
+        type: "select",
+        required: true,
+        placeholder: "Select status",
+        options: STATUS_OPTIONS.map((status) => ({ value: status, label: status })),
+      },
+    ],
+    [bulkItemCodeOptions, bulkBoqLoading]
+  );
+
+  // A different supplier brings its own saved contact details, as in the single edit.
+  const poBulkHeaderChange = useCallback(
+    (header, key, value) => (key === "supplier" ? withSupplier(header, value) : { ...header, [key]: value }),
+    // withSupplier reads the latest supplierContacts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [supplierContacts]
+  );
+
+  // Picking an Item Code fills Make, Model, Description, Rate and GST from the BOQ.
+  const poBulkLineChange = useCallback(
+    (line, key, value) => {
+      if (key !== "code") return { ...line, [key]: value };
+      const found = bulkBoqItems.find((item) => item.code === value);
+      const boqGstRate =
+        found?.gstRate === null || found?.gstRate === undefined || String(found.gstRate).trim() === ""
+          ? line.gstRate || "18"
+          : found.gstRate;
+      return {
+        ...line,
+        code: value,
+        make: found?.make || "",
+        model: found?.model || "",
+        desc: found?.desc || "",
+        rate: found?.rate ?? line.rate,
+        gstRate: boqGstRate,
+      };
+    },
+    [bulkBoqItems]
+  );
+
+  const poBulkLineFooter = useCallback((line) => {
+    const totals = calculatePoAmounts(line.qty, line.rate, line.gstRate);
+    if (!totals) return null;
+    const subtotal = Math.round(Number(line.qty) * Number(line.rate) * 100) / 100;
+    return (
+      <div className="pbe-line-totals">
+        <span>Subtotal: <strong>{fmtINR(subtotal)}</strong></span>
+        <span>GST ({line.gstRate || 18}%): <strong>{fmtINR(totals.gst)}</strong></span>
+        <span className="pbe-line-totals-final">PO Value: <strong>{fmtINR(totals.value)}</strong></span>
+      </div>
+    );
+  }, []);
+
+  const loadPoBulkGroups = useCallback(async () => {
+    const params = new URLSearchParams({ page: "1", limit: "100" });
+    if (selectedPhaseCard?.modelId) {
+      params.append("filterField", "modelId");
+      params.append("filterValue", selectedPhaseCard.modelId);
+    }
+    if (selectedPhaseCard?.phaseId) {
+      params.append("filterField", "phaseId");
+      params.append("filterValue", selectedPhaseCard.phaseId);
+    } else {
+      params.append("filterField", "phase");
+      params.append("filterValue", selectedPhase === "Unassigned" ? "" : selectedPhase || "");
+    }
+    // Inside a PO the popup edits that PO alone; on the phase level, every PO.
+    if (selectedPo) {
+      params.append("filterField", "po");
+      params.append("filterValue", selectedPo);
+    }
+
+    // The BOQ list feeds the Item Code dropdown; the popup still opens without it.
+    setBulkBoqItems([]);
+    if (selectedPhaseCard?.modelId && selectedPhaseCard?.phaseId) {
+      setBulkBoqLoading(true);
+      getBoqItems(selectedPhaseCard.modelId, selectedPhaseCard.phaseId)
+        .then((items) => setBulkBoqItems(items))
+        .catch(() => setBulkBoqItems([]))
+        .finally(() => setBulkBoqLoading(false));
+    }
+
+    const response = await api.get(`${API_BASE_URL}/po-details?${params.toString()}`, { __vectorNoCache: true });
+    if (!response.data?.success) throw new Error(response.data?.message || "Failed to load PO lines.");
+    const rows = response.data.allRows || response.data.poDetails || [];
+    const groups = new Map();
+    rows.forEach((row) => {
+      const key = String(row.po || "").trim() || "(no PO number)";
+      if (!groups.has(key)) {
+        groups.set(key, {
+          key,
+          title: `PO ${key}`,
+          subtitle: row.supplier || "",
+          header: {
+            phase: row.phase ?? "",
+            po: row.po ?? "",
+            supplier: row.supplier ?? "",
+            ...pickSupplierContact(row),
+            date: toDateInputValue(row.date),
+          },
+          lines: [],
+        });
+      }
+      groups.get(key).lines.push({
+        ...buildEditLineDraft(row),
+        id: getRowId(row),
+        _original: row,
+      });
+    });
+    return [...groups.values()].sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }));
+  }, [selectedPhaseCard, selectedPhase, selectedPo, getBoqItems]);
+
+  const validatePoBulkGroup = useCallback((group) => {
+    if (!String(group.header.po ?? "").trim()) return "PO No cannot be empty.";
+    if (!String(group.header.date ?? "").trim()) return "PO Date cannot be empty.";
+    const contactError = validateSupplierContact(group.header);
+    if (contactError) return contactError;
+    for (let index = 0; index < group.lines.length; index += 1) {
+      const line = group.lines[index];
+      const error = validateEditLine(line, line.code ? `Item ${line.code}` : `Item ${index + 1}`);
+      if (error) return error;
+    }
+    return "";
+  }, []);
+
+  const savePoBulkGroup = useCallback(async (draft, original) => {
+    const header = {
+      po: String(draft.header.po ?? "").trim(),
+      supplier: String(draft.header.supplier ?? "").trim(),
+      ...pickSupplierContact(draft.header),
+      date: draft.header.date,
+    };
+    for (const line of draft.lines) {
+      const stored = line._original || {};
+      const payload = {};
+      if (header.po !== String(stored.po ?? "")) payload.po = header.po;
+      if (header.supplier !== String(stored.supplier ?? "")) payload.supplier = header.supplier;
+      SUPPLIER_CONTACT_KEYS.forEach((key) => {
+        if (header[key] !== String(stored[key] ?? "").trim()) payload[key] = header[key];
+      });
+      if (header.date !== toDateInputValue(stored.date)) payload.date = header.date;
+      ["code", "make", "model", "desc", "qty", "rate", "gstRate"].forEach((key) => {
+        if (String(line[key] ?? "").trim() !== String(stored[key] ?? "").trim()) payload[key] = String(line[key] ?? "").trim();
+      });
+      if (line.status !== (stored.status || "")) payload.status = line.status || null;
+      if (line.expectedDeliveryDate !== toDateInputValue(stored.expectedDeliveryDate)) {
+        payload.expectedDeliveryDate = line.expectedDeliveryDate || null;
+      }
+      if (!Object.keys(payload).length) continue;
+      // eslint-disable-next-line no-await-in-loop
+      const res = await api.put(`${API_BASE_URL}/po-details/${line.id}`, payload);
+      if (!res.data?.success) throw new Error(res.data?.message || "Failed to update PO Detail");
+      // The next save of this card compares against what is now stored.
+      line._original = res.data.poDetail || { ...stored, ...payload };
+    }
+    if (header.po !== String(original?.header?.po ?? header.po)) bulkRenamedRef.current = true;
+    rememberSupplierContact(header.supplier, header);
+  }, []);
+
+  const handlePoBulkSaved = useCallback(async () => {
+    // A renamed PO leaves the open table, so step back to the PO cards.
+    if (bulkRenamedRef.current && selectedPo) {
+      setSelectedPo(null);
+      setPage(1);
+    }
+    bulkRenamedRef.current = false;
+    await fetchPhaseCards();
+    await refreshData({ silent: true, targetPage: page });
+  }, [selectedPo, fetchPhaseCards, refreshData, page]);
+
   const visibleModelCards = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return models;
@@ -2642,6 +2879,11 @@ export default function PODetails() {
                 <Plus size={18} />
                 Create PO
               </button>
+              {selectedPhase && selectedPhaseCard?.pos?.length > 0 && (
+                <button type="button" className="po-upload-btn" onClick={() => setBulkEditOpen(true)}>
+                  <Pencil size={16} /> {selectedPo ? "Edit PO" : "Edit PO Details"}
+                </button>
+              )}
               <button type="button" className="po-upload-btn" onClick={openUpload}>
                 <Upload size={16} /> Bulk Upload
               </button>
@@ -2689,6 +2931,18 @@ export default function PODetails() {
                   <button type="button" className="po-menu-item" onClick={openModal}>
                     <Plus size={16} /> Create PO
                   </button>
+                  {selectedPhase && selectedPhaseCard?.pos?.length > 0 && (
+                    <button
+                      type="button"
+                      className="po-menu-item"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setBulkEditOpen(true);
+                      }}
+                    >
+                      <Pencil size={16} /> {selectedPo ? "Edit PO" : "Edit PO Details"}
+                    </button>
+                  )}
                   <button type="button" className="po-menu-item" onClick={openUpload}>
                     <Upload size={16} /> Bulk Upload
                   </button>
@@ -3079,6 +3333,25 @@ export default function PODetails() {
           }}
         />
       )}
+
+      <PhaseBulkEditor
+        open={bulkEditOpen}
+        title={selectedPo ? `Edit PO ${selectedPo}` : "Edit PO Details"}
+        subtitle={[selectedModelName, selectedPhase].filter(Boolean).join(" · ")}
+        groupNoun="PO"
+        load={loadPoBulkGroups}
+        headerFields={poBulkHeaderFields}
+        headerSections={poBulkHeaderSections}
+        lineFields={poBulkLineFields}
+        onHeaderChange={poBulkHeaderChange}
+        onLineChange={poBulkLineChange}
+        lineFooter={poBulkLineFooter}
+        lineLabel={(line, index) => `Item ${index + 1}${line.code ? ` · ${line.code}` : ""}`}
+        validate={validatePoBulkGroup}
+        saveGroup={savePoBulkGroup}
+        onClose={() => setBulkEditOpen(false)}
+        onSaved={handlePoBulkSaved}
+      />
 
       {/* ---- Add PO Modal ---- */}
       {modalOpen && createPortal(
