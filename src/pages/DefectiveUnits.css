@@ -316,3 +316,53 @@
   .details-modal-lightbox-open { padding: 9px; font-size: 0; }
   .details-modal-lightbox-open svg { width: 19px; height: 19px; }
 }
+
+/* Defective Parts: every picked part is a chip; the dropdown adds the next one. */
+.defect-parts-count {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft-bg);
+  color: var(--accent);
+  font-style: normal;
+  font-size: 11px;
+}
+
+.defect-parts-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.defect-part-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-table-stripe);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+
+.defect-part-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.defect-part-chip button:hover { background: var(--bg-table-hover); color: var(--danger, #c0392b); }

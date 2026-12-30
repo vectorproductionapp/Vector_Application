@@ -34,6 +34,7 @@ import "../components/ImageAttachment.css";
 import { formatDate } from "../utils/date";
 import { sortRows } from "../utils/tableSort";
 import DatePicker from "../components/DatePicker";
+import PhaseBulkEditor from "../components/PhaseBulkEditor";
 import DateRangeFilter from "../components/DateRangeFilter";
 import "./Model.css";
 import "./Invoices.css";
@@ -1312,6 +1313,116 @@ const itemCodeOptionsForPo = useCallback((po) => invoicePoLines
     [phaseCards, selectedModelKey, selectedPhaseId, selectedPhase]
   );
 
+  // ---- Edit Invoices: every invoice of the phase in one popup, like Edit BOQ ----
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+
+  // The invoice number stays read-only here, as in the single-invoice edit: the
+  // server checks a renamed number line by line, so renaming one invoice across
+  // several lines at once would collide with itself.
+  const invoiceBulkHeaderFields = useMemo(
+    () => [
+      { key: "invoice", label: "Invoice No", readOnly: true },
+      { key: "date", label: "Invoice Date", type: "date", required: true },
+    ],
+    []
+  );
+
+  const invoiceBulkLineFields = useMemo(
+    () => [
+      { key: "po", label: "PO No", readOnly: true },
+      { key: "code", label: "Item Code", readOnly: true },
+      { key: "desc", label: "Item Description", required: true, wide: true },
+      { key: "qtyInv", label: "Qty Invoiced", type: "number", required: true },
+      { key: "qtyRecv", label: "Qty Received", type: "number", required: true },
+      { key: "verifiedBy", label: "Verified By", required: true },
+    ],
+    []
+  );
+
+  const loadInvoiceBulkGroups = useCallback(async () => {
+    const params = new URLSearchParams({ page: "1", limit: "100" });
+    if (selectedModelKey && selectedModelKey !== "__unassigned__") {
+      params.append("filterField", "modelId");
+      params.append("filterValue", selectedModelKey);
+    }
+    if (selectedPhaseId) {
+      params.append("filterField", "phaseId");
+      params.append("filterValue", selectedPhaseId);
+    } else {
+      params.append("filterField", "phase");
+      params.append("filterValue", selectedPhase === "Unassigned" ? "" : selectedPhase || "");
+    }
+    // Inside an invoice the popup edits that invoice alone; on the phase level, every invoice.
+    if (selectedInvoice) {
+      params.append("filterField", "invoice");
+      params.append("filterValue", selectedInvoice);
+    }
+    const response = await api.get(`${API_BASE_URL}/invoices?${params.toString()}`, { __vectorNoCache: true });
+    if (!response.data?.success) throw new Error(response.data?.message || "Failed to load invoice lines.");
+    const rows = response.data.allRows || response.data.invoices || [];
+    const groups = new Map();
+    rows.forEach((row) => {
+      const key = normalizeInvoiceKey(row.invoice) || "(no invoice number)";
+      if (!groups.has(key)) {
+        groups.set(key, {
+          key,
+          title: `Invoice ${row.invoice || "-"}`,
+          subtitle: row.date ? formatDate(row.date) : "",
+          header: { invoice: row.invoice ?? "", date: String(row.date || "").slice(0, 10) },
+          lines: [],
+        });
+      }
+      groups.get(key).lines.push({
+        id: row.id,
+        po: row.po ?? "",
+        code: row.code ?? "",
+        desc: row.desc ?? "",
+        qtyInv: row.qtyInv ?? "",
+        qtyRecv: row.qtyRecv ?? "",
+        verifiedBy: row.verifiedBy ?? "",
+        _original: row,
+      });
+    });
+    return [...groups.values()].sort((a, b) =>
+      String(a.header.invoice).localeCompare(String(b.header.invoice), undefined, { numeric: true })
+    );
+  }, [selectedModelKey, selectedPhaseId, selectedPhase, selectedInvoice]);
+
+  const validateInvoiceBulkGroup = useCallback((group) => {
+    for (let index = 0; index < group.lines.length; index += 1) {
+      const line = group.lines[index];
+      const error = validateInvoiceForm({
+        ...line,
+        ...group.header,
+        phase: line._original?.phase || selectedPhase || "-",
+      });
+      if (error) return `${line.code ? `Item ${line.code}` : `Item ${index + 1}`}: ${error}`;
+    }
+    return "";
+  }, [selectedPhase]);
+
+  const saveInvoiceBulkGroup = useCallback(async (draft) => {
+    const date = draft.header.date;
+    for (const line of draft.lines) {
+      const stored = line._original || {};
+      const payload = {};
+      if (date !== String(stored.date || "").slice(0, 10)) payload.date = date;
+      ["desc", "qtyInv", "qtyRecv", "verifiedBy"].forEach((key) => {
+        if (String(line[key] ?? "").trim() !== String(stored[key] ?? "").trim()) payload[key] = String(line[key] ?? "").trim();
+      });
+      if (!Object.keys(payload).length) continue;
+      // eslint-disable-next-line no-await-in-loop
+      const res = await api.put(`${API_BASE_URL}/invoices/${line.id}`, payload);
+      if (!res.data?.success) throw new Error(res.data?.message || "Failed to update Invoice");
+      // The next save of this card compares against what is now stored.
+      line._original = res.data.invoice || { ...stored, ...payload };
+    }
+  }, []);
+
+  const handleInvoiceBulkSaved = useCallback(async () => {
+    await refreshData({ silent: true, targetPage: page });
+  }, [refreshData, page]);
+
   const visibleModelCards = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return models;
@@ -1422,6 +1533,11 @@ const itemCodeOptionsForPo = useCallback((po) => invoicePoLines
                 <Plus size={18} />
                 Add Invoice
               </button>
+              {selectedPhase && selectedPhaseCard?.invoices?.length > 0 && (
+                <button type="button" className="invoices-add-btn" onClick={() => setBulkEditOpen(true)}>
+                  <Pencil size={16} /> {selectedInvoice ? "Edit Invoice" : "Edit Invoices"}
+                </button>
+              )}
               {selectedInvoice && (
                 <button type="button" className="invoices-delete-btn" onClick={toggleSelectMode}>
                   <Trash2 size={16} /> Delete
@@ -1466,6 +1582,18 @@ const itemCodeOptionsForPo = useCallback((po) => invoicePoLines
                   <button type="button" className="invoices-menu-item" onClick={openAddModal}>
                     <Plus size={16} /> Add Invoice
                   </button>
+                  {selectedPhase && selectedPhaseCard?.invoices?.length > 0 && (
+                    <button
+                      type="button"
+                      className="invoices-menu-item"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setBulkEditOpen(true);
+                      }}
+                    >
+                      <Pencil size={16} /> {selectedInvoice ? "Edit Invoice" : "Edit Invoices"}
+                    </button>
+                  )}
                   {selectedInvoice && (
                     <button type="button" className="invoices-menu-item" onClick={toggleSelectMode}>
                       <Trash2 size={16} /> Delete
@@ -1795,6 +1923,21 @@ const itemCodeOptionsForPo = useCallback((po) => invoicePoLines
           }}
         />
       )}
+
+      <PhaseBulkEditor
+        open={bulkEditOpen}
+        title={selectedInvoice ? `Edit Invoice ${selectedInvoice}` : "Edit Invoices"}
+        subtitle={[selectedModelName, selectedPhase].filter(Boolean).join(" · ")}
+        groupNoun="invoice"
+        load={loadInvoiceBulkGroups}
+        headerFields={invoiceBulkHeaderFields}
+        lineFields={invoiceBulkLineFields}
+        lineLabel={(line, index) => `Item ${index + 1}${line.code ? ` · ${line.code}` : ""}${line.po ? ` · PO ${line.po}` : ""}`}
+        validate={validateInvoiceBulkGroup}
+        saveGroup={saveInvoiceBulkGroup}
+        onClose={() => setBulkEditOpen(false)}
+        onSaved={handleInvoiceBulkSaved}
+      />
 
       {/* ---------- Add/Edit Invoice Modal ---------- */}
       {modalOpen && createPortal(

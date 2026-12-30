@@ -1,37 +1,31 @@
-"""Defective Units: the Defective Part dropdown lists each BOQ item once."""
-
-import os
-import sys
 import unittest
 
-_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if _BACKEND_DIR not in sys.path:
-    sys.path.insert(0, _BACKEND_DIR)
-
-os.environ.setdefault("JWT_SECRET", "unit-test-secret-not-a-real-production-secret")
-
-from tests import fakes  # noqa: E402
+from tests import fakes
 
 fakes.install()
 
 import defective  # noqa: E402
 
 
-class DefectPartOptionsTests(unittest.TestCase):
-    def test_one_entry_per_item_code_sorted_by_description(self):
-        rows = [
-            {"code": "VP-002", "desc": "Transformer", "make": "ABB"},
-            {"code": "vp-002", "desc": "Transformer 2kVA", "make": ""},  # same code, other phase
-            {"code": "VP-001", "desc": "Cooling Fan", "make": "Delta"},
-            {"code": "", "desc": "Cable Gland"},
-            {"code": "", "desc": "  "},
-            {},
-        ]
-        self.assertEqual(defective.distinct_part_items(rows), [
-            {"code": "", "desc": "Cable Gland", "make": ""},
-            {"code": "VP-001", "desc": "Cooling Fan", "make": "Delta"},
-            {"code": "VP-002", "desc": "Transformer", "make": "ABB"},
-        ])
+class CleanPartsTests(unittest.TestCase):
+    def test_json_list_is_trimmed_and_deduplicated(self):
+        self.assertEqual(
+            defective.clean_parts({"parts": '["Fan (ITM-1)", "relay", "Relay", " "]'}),
+            ["Fan (ITM-1)", "relay"],
+        )
+
+    def test_older_client_single_part_becomes_a_list(self):
+        self.assertEqual(defective.clean_parts({"part": "Old part"}), ["Old part"])
+
+    def test_empty_list_falls_back_to_part(self):
+        self.assertEqual(defective.clean_parts({"parts": "[]", "part": "x"}), ["x"])
+
+    def test_nothing_gives_empty_list(self):
+        self.assertEqual(defective.clean_parts({}), [])
+
+    def test_stored_record_without_parts_reads_its_part(self):
+        self.assertEqual(defective._parts_of({"part": "Fan"}), ["Fan"])
+        self.assertEqual(defective._parts_of({"part": "Fan, Relay", "parts": ["Fan", "Relay"]}), ["Fan", "Relay"])
 
 
 if __name__ == "__main__":

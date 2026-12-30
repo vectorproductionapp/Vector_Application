@@ -22,6 +22,44 @@ ALLOWED_UPDATE_FIELDS = [
 ]
 
 
+MAX_PARTS = 50
+MAX_PART_CHARS = 200
+
+
+def clean_parts(data):
+    """The defective parts of one unit, as a clean list.
+
+    The form sends `parts` as a JSON array (form-data has no lists); an older
+    client sends only the single `part` text, which becomes a one-item list.
+    """
+    raw = data.get("parts")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw) if raw.strip() else []
+        except ValueError:
+            raw = [raw]
+    if not isinstance(raw, list):
+        raw = []
+    parts, seen = [], set()
+    for item in raw:
+        text = str(item or "").strip()[:MAX_PART_CHARS]
+        if text and text.lower() not in seen:
+            seen.add(text.lower())
+            parts.append(text)
+    if not parts:
+        single = str(data.get("part") or "").strip()[:MAX_PART_CHARS]
+        if single:
+            parts = [single]
+    return parts[:MAX_PARTS]
+
+
+def _parts_of(d):
+    parts = d.get("parts")
+    if isinstance(parts, list) and parts:
+        return [str(p) for p in parts if str(p or "").strip()]
+    return [d["part"]] if str(d.get("part") or "").strip() else []
+
+
 def _serialize(doc):
     d = doc.to_dict()
     return {
@@ -34,6 +72,7 @@ def _serialize(doc):
         "endUserLocation": d.get("endUserLocation", ""),
         "serial": d.get("serial"),
         "part": d.get("part"),
+        "parts": _parts_of(d),
         "problem": d.get("problem"),
         "observations": d.get("observations", ""),
         "solution": d.get("solution", ""),
@@ -219,6 +258,7 @@ def create_defect():
         files = request.files.getlist("attachment")
         attachment_urls = _upload_attachments(files)
 
+        parts = clean_parts(data)
         doc_ref = defects_collection.document()
         created_at = datetime.now(timezone.utc)
         record = {
@@ -229,7 +269,9 @@ def create_defect():
             "endUserClient": data.get("endUserClient", ""),
             "endUserLocation": data.get("endUserLocation", ""),
             "serial": data.get("serial", ""),
-            "part": data.get("part", ""),
+            # The joined text keeps the table, search, filters and PDF unchanged.
+            "part": ", ".join(parts),
+            "parts": parts,
             "problem": data.get("problem", ""),
             "observations": data.get("observations", ""),
             "solution": data.get("solution", ""),
@@ -430,6 +472,12 @@ def update_defect(defect_id):
         return jsonify({"success": False, "message": "Request must be form-data"}), 400
 
     update_fields = {k: v for k, v in data.items() if k in ALLOWED_UPDATE_FIELDS}
+    if "parts" in data or "part" in data:
+        parts = clean_parts(data)
+        if not parts:
+            return jsonify({"success": False, "message": "Add at least one defective part"}), 400
+        update_fields["parts"] = parts
+        update_fields["part"] = ", ".join(parts)
 
     try:
         doc_ref = defects_collection.document(defect_id)
