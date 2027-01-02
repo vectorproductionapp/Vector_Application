@@ -62,7 +62,8 @@ WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # Requests that are not user activity: live-update tokens, the scheduler's
 # minute tick (its sent emails are logged separately), and file uploads that
 # only stage files for the save that follows.
-SKIP_PREFIXES = ("/realtime", "/internal", "/health", "/auth/microsoft", "/login/check-email")
+SKIP_PREFIXES = ("/realtime", "/internal", "/health", "/auth/microsoft", "/login/check-email",
+                 "/auth/mfa/setup")  # /auth/mfa/setup only fetches the QR code
 SKIP_SUFFIXES = ("/attachments/upload",)
 
 # Step 1 (password) and step 2 (authenticator code) of the sign-in.  A step 1
@@ -263,6 +264,28 @@ def summary_for(action, module, label, details):
     return f"{text} · {label}" if label else text
 
 
+def _challenge_email():
+    """Who is at the authenticator step: the email in their sign-in challenge.
+
+    The signature is checked but not the expiry, so an expired attempt is
+    still credited to the right person.
+    """
+    import jwt  # local: only sign-in entries need it
+    from auth_utils import JWT_ALGORITHM, JWT_SECRET
+    from two_step_login import CHALLENGE_AUDIENCE, CHALLENGE_TYPE
+
+    header = request.headers.get("Authorization", "")
+    token = header.split(" ", 1)[1] if header.startswith("Bearer ") else ""
+    if not token:
+        return ""
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM],
+                             audience=CHALLENGE_AUDIENCE, options={"verify_exp": False})
+    except Exception:
+        return ""
+    return str(payload.get("email") or "") if payload.get("typ") == CHALLENGE_TYPE else ""
+
+
 def build_entry(response, now=None):
     """The activity document for the current request, or None to skip it."""
     method, path, status = request.method, request.path, response.status_code
@@ -285,11 +308,25 @@ def build_entry(response, now=None):
         "name": str(user.get("name") or ""),
         "role": str(user.get("role") or ""),
     }
-    if action in ("login", "login_failed", "password_reset") and not actor["email"]:
-        actor["email"] = str((body or {}).get("email") or "").strip().lower()[:MAX_TEXT]
-        if action == "login" and isinstance(response_json, dict):
+    # Nobody is signed in yet on these requests: find the person another way.
+    if not actor["email"] and (action in ("login", "login_failed", "password_reset")
+                               or path.rstrip("/").startswith("/signup")):
+        email = (body or {}).get("email") or ""
+        if not email and isinstance(response_json, dict):
+            email = response_json.get("email") or ""
+        if not email and path.rstrip("/").startswith("/auth/mfa"):
+            email = _challenge_email()  # the authenticator step sends only the code
+        actor["email"] = str(email).strip().lower()[:MAX_TEXT]
+        if isinstance(response_json, dict) and action == "login":
             actor["name"] = str(response_json.get("name") or "")
             actor["role"] = str(response_json.get("role") or "")
+        elif path.rstrip("/").startswith("/signup"):
+            actor["name"] = str((body or {}).get("name") or "")[:MAX_TEXT]
+            actor["role"] = "admin"
+
+    # Never store an entry that cannot say who did it ("Unknown" on the page).
+    if not actor["email"] and not actor["name"]:
+        return None
 
     details = {} if action.startswith("login") or action.startswith("password") else clean_details(body)
     label = _find_label(body, response_json, *_nested(response_json))
