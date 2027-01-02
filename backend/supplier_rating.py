@@ -8,7 +8,9 @@ One record per supplier + PO in `supplier_ratings`:
     rating                                   1-5 stars
     remarks                                  optional
 
-A PO is rated once; to change a rating, edit it.  Suppliers and POs come from
+A PO is rated once; to change a rating, edit it.  The Add form may pick
+several POs of one supplier: each gets its own record with the same stars
+and remarks (`pos` in the POST body), and the supplier gets one email.  Suppliers and POs come from
 PO Details (`po_details`) for the phase.
 """
 
@@ -161,37 +163,73 @@ def list_options():
         return jsonify({"success": False, "message": f"Failed to fetch suppliers: {exc}"}), 500
 
 
+MAX_POS_PER_SAVE = 100
+
+
+def _requested_pos(data):
+    """The POs to rate: `pos` (a list, from the multi-select) or the single `po`."""
+    raw = data.get("pos")
+    pos = raw if isinstance(raw, list) else [data.get("po")]
+    seen, out = set(), []
+    for po in pos:
+        po = text(po, 200)
+        if po and key(po) not in seen:
+            seen.add(key(po))
+            out.append(po)
+    return out
+
+
 @supplier_rating_bp.route("/supplier-ratings", methods=["POST"])
 @roles_required(*EDIT_ROLES)
 def create_rating():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"success": False, "message": "Request body must be JSON"}), 400
+    pos = _requested_pos(data)
+    if not pos:
+        return jsonify({"success": False, "message": "PO No is required."}), 400
+    if len(pos) > MAX_POS_PER_SAVE:
+        return jsonify({"success": False, "message": f"Rate at most {MAX_POS_PER_SAVE} POs at a time."}), 400
+    # Every PO is checked before anything is written, so a bad one saves none.
     try:
         model_id, phase_id = text(data.get("modelId"), 200), text(data.get("phaseId"), 200)
-        record = _clean_payload(data, existing=_phase_ratings(model_id, phase_id))
+        existing = _phase_ratings(model_id, phase_id)
+        records = [_clean_payload({**data, "po": po}, existing=existing) for po in pos]
     except ValueError as exc:
         return jsonify({"success": False, "message": str(exc)}), 400
     try:
         now = datetime.now(timezone.utc)
         user = (getattr(request, "user", None) or {}).get("email", "")
-        record.update({"createdAt": now, "updatedAt": now, "createdBy": user, "updatedBy": user})
-        ref = ratings_collection.document()
-        ref.set(record)
+        refs = []
+        batch = db.batch()
+        for record in records:
+            record.update({"createdAt": now, "updatedAt": now, "createdBy": user, "updatedBy": user})
+            ref = ratings_collection.document()
+            batch.set(ref, record)
+            refs.append(ref)
+        batch.commit()
     except Exception as exc:
         return jsonify({"success": False, "message": f"Failed to save rating: {exc}"}), 500
-    # The rating is saved; the supplier email is extra and never undoes it.
-    mail = notify_supplier("rating", record, data.get("supplierEmail"), send=wants_mail(data))
+    # The ratings are saved; the supplier email is extra and never undoes them.
+    # One email covers every PO rated together.
+    mail_record = dict(records[0])
+    if len(records) > 1:
+        mail_record["po"] = ", ".join(r["po"] for r in records)
+        mail_record["poDate"] = ", ".join(r["poDate"] or "-" for r in records)
+    mail = notify_supplier("rating", mail_record, data.get("supplierEmail"), send=wants_mail(data))
+    for ref in refs:
+        try:
+            ref.update(mail)
+        except Exception:
+            pass
     try:
-        ref.update(mail)
-    except Exception:
-        pass
-    try:
+        saved = [_serialize(ref.get()) for ref in refs]
         return jsonify({
             "success": True,
-            "message": "Supplier rated",
+            "message": "Supplier rated" if len(saved) == 1 else f"{len(saved)} POs rated",
             "mail": {**mail, "mailSentAt": _iso(mail["mailSentAt"]), "message": mail_message(mail)},
-            "rating": _serialize(ref.get()),
+            "rating": saved[0],
+            "ratings": saved,
         }), 201
     except Exception as exc:
         return jsonify({"success": False, "message": f"Failed to save rating: {exc}"}), 500

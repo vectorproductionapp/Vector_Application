@@ -83,14 +83,14 @@ def signup():
     name = (data.get("name") or "").strip()
     email = (data.get("email") or "").strip().lower()
     password = data.get("password") or ""
-    role = (data.get("role") or "user").strip().lower()
+    # This page exists only to create the first admin, so the role is never
+    # chosen by the visitor: anything else would leave the setup door open.
+    role = "admin"
 
-    ALLOWED_SELF_ROLES = ["user", "production_incharge", "coadmin", "admin"]
-    if role not in ALLOWED_SELF_ROLES:
-        role = "user"
-
-    if not email or not password:
-        return jsonify({"success": False, "message": "Email and password required"}), 400
+    if not name or not email or "@" not in email or not password:
+        return jsonify({"success": False, "message": "Name, email and password are required"}), 400
+    if len(password) < 8:
+        return jsonify({"success": False, "message": "Password must be at least 8 characters"}), 400
 
     try:
         if user_document_for_email(email):
@@ -103,7 +103,10 @@ def signup():
             "name": name,
             "email": email,
             "password": hashed_password.decode("utf-8"),
-            "role": role
+            "role": role,
+            # They chose a password here, so they sign in with it (then the
+            # authenticator app); an admin can switch this later.
+            "authMethod": "password",
         })
         create_user_email_index(email, doc_ref.id)
 

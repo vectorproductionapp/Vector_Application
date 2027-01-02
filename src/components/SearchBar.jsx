@@ -257,3 +257,185 @@ export function SearchableSelect({
   );
 }
  
+
+// ---- Multi-select dropdown: same look as SearchableSelect, but each option
+// has a tick box and the panel stays open while several are picked.
+// `value` is an array of option values; `onChange` gets the new array.
+export function MultiSelectDropdown({
+  options = [],
+  value = [],
+  onChange,
+  placeholder = "Select...",
+  disabled = false,
+  loading = false,
+  emptyMessage = "No options available",
+  panelZIndex,
+  noun = "selected",
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [menuPosition, setMenuPosition] = useState(null);
+  const containerRef = useRef(null);
+  const triggerRef = useRef(null);
+  const panelRef = useRef(null);
+
+  const close = useCallback(() => {
+    setOpen(false);
+    setSearch("");
+  }, []);
+
+  const updateMenuPosition = useCallback(() => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const viewportPadding = 12;
+    const gap = 6;
+    const spaceBelow = window.innerHeight - rect.bottom - viewportPadding;
+    const spaceAbove = rect.top - viewportPadding;
+    const openUp = spaceBelow < 240 && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(170, Math.min(340, openUp ? spaceAbove - gap : spaceBelow - gap));
+    setMenuPosition({
+      left: rect.left,
+      width: rect.width,
+      maxHeight,
+      ...(openUp ? { bottom: window.innerHeight - rect.top + gap } : { top: rect.bottom + gap }),
+    });
+  }, []);
+
+  useEffect(() => {
+    function handleClickOutside(e) {
+      if (containerRef.current && !containerRef.current.contains(e.target) && !panelRef.current?.contains(e.target)) {
+        close();
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [close]);
+
+  useEffect(() => {
+    if (disabled) close();
+  }, [disabled, close]);
+
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    updateMenuPosition();
+    window.addEventListener("resize", updateMenuPosition);
+    window.addEventListener("scroll", updateMenuPosition, true);
+    return () => {
+      window.removeEventListener("resize", updateMenuPosition);
+      window.removeEventListener("scroll", updateMenuPosition, true);
+    };
+  }, [open, updateMenuPosition]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        close();
+        triggerRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, close]);
+
+  const selected = new Set(value);
+  const filteredOptions = search.trim()
+    ? options.filter((opt) => String(opt.label).toLowerCase().includes(search.trim().toLowerCase()))
+    : options;
+  const allVisibleTicked = filteredOptions.length > 0 && filteredOptions.every((opt) => selected.has(opt.value));
+
+  const toggle = (optValue) =>
+    onChange(selected.has(optValue) ? value.filter((v) => v !== optValue) : [...value, optValue]);
+
+  const toggleAllVisible = () => {
+    const visible = filteredOptions.map((opt) => opt.value);
+    if (allVisibleTicked) onChange(value.filter((v) => !visible.includes(v)));
+    else onChange([...value, ...visible.filter((v) => !selected.has(v))]);
+  };
+
+  // Up to three picked values are named on the trigger; past that, a count.
+  const pickedLabels = options.filter((opt) => selected.has(opt.value)).map((opt) => opt.short || opt.value);
+  const displayValue = !value.length
+    ? ""
+    : value.length <= 3
+      ? pickedLabels.join(", ")
+      : `${value.length} ${noun}`;
+
+  return (
+    <div className={`searchable-select multi-select${disabled ? " disabled" : ""}`} ref={containerRef}>
+      <button
+        type="button"
+        ref={triggerRef}
+        className="searchable-select-trigger"
+        onClick={() => !disabled && setOpen((prev) => !prev)}
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+      >
+        <span className={displayValue ? "" : "searchable-select-placeholder"}>
+          {loading ? "Loading..." : displayValue || placeholder}
+        </span>
+        {value.length > 0 && !loading && <span className="multi-select-count">{value.length}</span>}
+        {loading ? (
+          <Loader2 size={15} className="spin" />
+        ) : (
+          <ChevronDown size={15} className={`searchable-select-chevron${open ? " open" : ""}`} />
+        )}
+      </button>
+
+      {open && !disabled && menuPosition && createPortal(
+        <div
+          className="searchable-select-panel"
+          ref={panelRef}
+          style={panelZIndex ? { ...menuPosition, zIndex: panelZIndex } : menuPosition}
+          role="listbox"
+          aria-multiselectable="true"
+        >
+          <div className="searchable-select-search">
+            <Search size={14} />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search..."
+              autoFocus
+            />
+          </div>
+
+          <div className="searchable-select-options">
+            {filteredOptions.length === 0 ? (
+              <div className="searchable-select-empty">{emptyMessage}</div>
+            ) : (
+              <>
+                {filteredOptions.length > 1 && (
+                  <label className="multi-select-option multi-select-all">
+                    <input type="checkbox" checked={allVisibleTicked} onChange={toggleAllVisible} />
+                    <span>{search.trim() ? "Select all matching" : "Select all"} ({filteredOptions.length})</span>
+                  </label>
+                )}
+                {filteredOptions.map((opt) => (
+                  <label
+                    key={opt.value}
+                    className={`multi-select-option${selected.has(opt.value) ? " selected" : ""}`}
+                  >
+                    <input type="checkbox" checked={selected.has(opt.value)} onChange={() => toggle(opt.value)} />
+                    <span>{opt.label}</span>
+                    {opt.hint && <small>{opt.hint}</small>}
+                  </label>
+                ))}
+              </>
+            )}
+          </div>
+
+          {value.length > 0 && (
+            <div className="multi-select-footer">
+              <button type="button" onClick={() => onChange([])}>Clear</button>
+              <button type="button" className="multi-select-done" onClick={close}>Done</button>
+            </div>
+          )}
+        </div>,
+        document.body
+      )}
+    </div>
+  );
+}

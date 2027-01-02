@@ -330,3 +330,16 @@ html[data-theme="light"] body .app-main .acu-delete-btn:hover {
   background: var(--danger) !important;
   border-color: var(--danger) !important;
 }
+
+/* Auth via column: how the user signs in, authenticator status, last sign-in */
+.acu-td-signin { white-space: nowrap; }
+.acu-auth-via { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--text-primary); }
+.acu-auth-via svg { flex-shrink: 0; }
+.acu-auth-via.pw svg { color: var(--text-secondary); }
+.acu-mfa-dot { margin-left: 4px; padding: 1px 7px; border-radius: 999px; font-style: normal; font-size: 10.5px; font-weight: 600; background: var(--bg-table-stripe); color: var(--text-secondary); border: 1px solid var(--border); }
+.acu-mfa-dot.on { background: var(--accent-soft-bg); color: var(--text-primary); border-color: transparent; }
+.acu-last-login { display: block; margin-top: 3px; font-size: 11.5px; color: var(--text-secondary); }
+.acu-sso-hint { margin: 0 0 14px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: var(--r-md); }
+.acu-method-pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+.acu-method-pill:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+.acu-method-pill:disabled:hover { border-color: var(--border); background: transparent; color: inherit; }

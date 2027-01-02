@@ -8,7 +8,7 @@ import useRowPdf from "./useRowPdf";
 import { formatDate } from "../utils/date";
 import SupplierEmailField from "./SupplierEmailField";
 import DataTable from "./DataTable";
-import { SearchableSelect } from "./SearchBar";
+import { MultiSelectDropdown, SearchableSelect } from "./SearchBar";
 import { useRealtime } from "./RealtimeProvider";
 import { useAuth } from "../context/Auth";
 import confirmRemove from "../utils/confirmRemove";
@@ -27,7 +27,8 @@ const SWAL_THEME = {
   hideClass: { popup: "swal-pop-out" },
 };
 
-const EMPTY_FORM = { supplier: "", po: "", poDate: "", rating: 0, remarks: "" };
+// `pos` is the Add form's multi-select (one rating record per PO); Edit keeps `po`.
+const EMPTY_FORM = { supplier: "", po: "", poDate: "", pos: [], rating: 0, remarks: "" };
 
 const lower = (v) => String(v || "").toLowerCase();
 const errorMessage = (err, fallback) => err?.response?.data?.message || err?.message || fallback;
@@ -188,8 +189,23 @@ export default function SupplierRating({ model, phase, modelId, phaseId, readOnl
 
   const handleSupplierSelect = (value) => {
     if (lower(value) === lower(form.supplier)) return;
-    setForm((prev) => ({ ...prev, supplier: value, po: "", poDate: "" }));
+    setForm((prev) => ({ ...prev, supplier: value, po: "", poDate: "", pos: [] }));
   };
+
+  // Add form: the supplier's POs not rated yet, each ticked on its own.
+  const unratedPos = useMemo(
+    () => (selectedSupplier?.pos || []).filter((p) => !ratedPos.has(`${lower(form.supplier)}\u0000${lower(p.po)}`)),
+    [selectedSupplier, ratedPos, form.supplier]
+  );
+  const multiPoOptions = useMemo(
+    () =>
+      unratedPos.map((p) => ({
+        value: p.po,
+        label: p.po,
+        hint: p.date ? formatDate(p.date, "") : "No PO date",
+      })),
+    [unratedPos]
+  );
 
   const handlePoSelect = (value) => {
     const po = selectedSupplier?.pos?.find((p) => p.po === value);
@@ -198,7 +214,7 @@ export default function SupplierRating({ model, phase, modelId, phaseId, readOnl
 
   const openForm = (row, { viewOnly = false } = {}) => {
     const values = row
-      ? { supplier: row.supplier || "", po: row.po || "", poDate: row.poDate || "", rating: Number(row.rating) || 0, remarks: row.remarks || "" }
+      ? { supplier: row.supplier || "", po: row.po || "", poDate: row.poDate || "", pos: [], rating: Number(row.rating) || 0, remarks: row.remarks || "" }
       : EMPTY_FORM;
     setEditId(row ? row.id : null);
     setForm(values);
@@ -237,7 +253,7 @@ export default function SupplierRating({ model, phase, modelId, phaseId, readOnl
   const handleSave = async () => {
     const missing = [
       !form.supplier && "Supplier",
-      !form.po && "PO No",
+      (editId ? !form.po : !form.pos.length) && "PO No",
       !form.rating && "Rating",
     ].filter(Boolean);
     if (missing.length) {
@@ -250,8 +266,11 @@ export default function SupplierRating({ model, phase, modelId, phaseId, readOnl
     }
     setSaving(true);
     setFormError("");
+    const { pos, ...fields } = form;
     const payload = {
-      ...form,
+      ...fields,
+      // Add sends every ticked PO; the server saves one rating for each.
+      ...(editId ? {} : { pos, po: pos[0] }),
       remarks: form.remarks.trim(),
       modelId,
       phaseId,
@@ -263,12 +282,15 @@ export default function SupplierRating({ model, phase, modelId, phaseId, readOnl
       let mail = null;
       if (editId) await api.put(`/supplier-ratings/${editId}`, payload);
       else mail = (await api.post("/supplier-ratings", payload)).data?.mail || null;
+      const poText = editId
+        ? `PO ${payload.po}`
+        : pos.length === 1 ? `PO ${pos[0]}` : `${pos.length} POs (${pos.join(", ")})`;
       await closeModal(true);
       fetchRows({ silent: true });
       const mailText = mail?.message || "";
       Swal.fire({
         title: editId ? "Rating updated" : "Supplier rated",
-        text: [`${payload.supplier} · PO ${payload.po} · ${payload.rating} / ${MAX_STARS} stars`, mailText].filter(Boolean).join("\n\n"),
+        text: [`${payload.supplier} · ${poText} · ${payload.rating} / ${MAX_STARS} stars`, mailText].filter(Boolean).join("\n\n"),
         icon: mail?.mailStatus === "failed" ? "warning" : "success",
         confirmButtonColor: "var(--accent)",
         // Keep a mail result on screen until it is read.
@@ -392,6 +414,25 @@ export default function SupplierRating({ model, phase, modelId, phaseId, readOnl
                   )}
                 </div>
 
+                {!editId && !isView ? (
+                  <div className="rmt-field rmt-span4">
+                    <span>
+                      PO No <b className="rmt-req">*</b> <em>(select one or more)</em>
+                    </span>
+                    <MultiSelectDropdown
+                      options={multiPoOptions}
+                      value={form.pos}
+                      onChange={(pos) => setForm((prev) => ({ ...prev, pos }))}
+                      placeholder={form.supplier ? "Select one or more POs" : "Select a supplier first"}
+                      loading={optionsLoading}
+                      emptyMessage={form.supplier ? "All of this supplier's POs are rated" : "Select a supplier first"}
+                      disabled={!form.supplier || saving}
+                      panelZIndex={140000}
+                      noun="POs selected"
+                    />
+                  </div>
+                ) : (
+                <>
                 <div className="rmt-field rmt-span2">
                   <span>PO No <b className="rmt-req">*</b></span>
                   {isView ? <input value={form.po} readOnly /> : (
@@ -407,6 +448,8 @@ export default function SupplierRating({ model, phase, modelId, phaseId, readOnl
                   )}
                 </div>
                 <label className="rmt-field rmt-span2"><span>PO Date</span><input value={form.poDate} readOnly placeholder="From PO" /></label>
+                </>
+                )}
 
                 <div className="rmt-field rmt-span4">
                   <span>Rating <b className="rmt-req">*</b></span>
@@ -433,7 +476,7 @@ export default function SupplierRating({ model, phase, modelId, phaseId, readOnl
                   <SupplierEmailField
                     kind="rating"
                     supplier={form.supplier}
-                    po={form.po}
+                    po={editId ? form.po : form.pos[0] || ""}
                     email={mailTo}
                     onEmailChange={setMailTo}
                     notify={notifySupplier}

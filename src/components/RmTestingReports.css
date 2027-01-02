@@ -135,4 +135,3 @@
 .rmt-field .supplier-email-input input:focus { box-shadow: none; }
 .supplier-email-hint { font-size: 12px; font-weight: 500; color: var(--text-secondary); text-transform: none; letter-spacing: normal; }
 .supplier-email-field.is-off .supplier-email-hint { color: var(--color-warning, #b45309); }
-

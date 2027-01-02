@@ -67,6 +67,10 @@ def token_required(f):
             return jsonify({"success": False, "message": "Session expired, please log in again"}), 401
         except jwt.InvalidTokenError:
             return jsonify({"success": False, "message": "Invalid authentication token"}), 401
+        # A sign-in challenge (between step 1 and the authenticator code) is
+        # never a session.
+        if payload.get("typ"):
+            return jsonify({"success": False, "message": "Invalid authentication token"}), 401
 
         request.user = payload
         g.auth_duration_ms = (time.perf_counter() - started_at) * 1000

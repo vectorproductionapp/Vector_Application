@@ -35,10 +35,12 @@ from calibration import calibration_bp
 from supplier_mail import supplier_mail_bp
 from calibration_alerts import calibration_alerts_bp
 from activity_log import activity_bp, record_request as record_activity
+from two_step_login import two_step_bp
 
 # Writes that change no business data: no cache drop, no live notice.
 NON_DATA_WRITE_PREFIXES = (
     "/login", "/forgot-password", "/account/change-password", "/realtime", "/internal", "/documents/zip",
+    "/auth/",
 )
 
 # Only requests slower than this are logged; Cloud Run already logs every
@@ -193,6 +195,7 @@ def create_app():
     app.register_blueprint(stockregister_bp)
     app.register_blueprint(dashboard_bp)
     app.register_blueprint(forgot_password_bp)
+    app.register_blueprint(two_step_bp)
     app.register_blueprint(documents_bp)
     app.register_blueprint(daily_report_bp)
     app.register_blueprint(weekly_stock_report_bp)
