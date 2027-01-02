@@ -9,7 +9,6 @@ import {
   User,
   Eye,
   EyeOff,
-  Briefcase,
   Check,
   X,
   Shield,
@@ -38,13 +37,6 @@ const swalError = (title, text) =>
     confirmButtonColor: "var(--accent)",
     customClass: { popup: "swal-vector-popup" },
   });
-
-const ROLES = [
-  { value: "user", label: "User", desc: "Standard access" },
-  { value: "production_incharge", label: "Production Incharge", desc: "Production oversight" },
-  { value: "coadmin", label: "Co-Admin", desc: "Elevated privileges" },
-  { value: "admin", label: "Admin", desc: "Full system access" },
-];
 
 const PASSWORD_RULES = [
   { id: "length", test: (p) => p.length >= 8, label: "At least 8 characters" },
@@ -79,7 +71,6 @@ function SignupPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [role, setRole] = useState("user");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [touched, setTouched] = useState({});
@@ -124,11 +115,10 @@ function SignupPage() {
         name,
         email,
         password,
-        role,
       });
 
       if (response.data.success) {
-        await swalSuccess("Account Created", "You can now sign in.");
+        await swalSuccess("Admin account created", "Sign in now to set up your authenticator app.");
         navigate("/login");
       }
     } catch (err) {
@@ -170,8 +160,8 @@ function SignupPage() {
         />
 
         <div className="signup-header">
-          <h1>Create Account</h1>
-          <p>Join the Vector production portal</p>
+          <h1>Set Up First Admin</h1>
+          <p>Create the administrator account for Vector. After this, the admin adds everyone else from User Management.</p>
         </div>
 
         <form className="signup-form" onSubmit={handleSubmit}>
@@ -213,29 +203,6 @@ function SignupPage() {
             {touched.email && !email && (
               <span className="signup-field-error">Valid email is required</span>
             )}
-          </div>
-
-          {/* ROLE */}
-          <div className="signup-field">
-            <label>Register as</label>
-            <div className="signup-input-wrap">
-              <Briefcase size={17} className="signup-input-icon" />
-              <select
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-                className="signup-role-select"
-                required
-              >
-                {ROLES.map((r) => (
-                  <option key={r.value} value={r.value}>
-                    {r.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <span className="signup-role-hint">
-              {ROLES.find((r) => r.value === role)?.desc}
-            </span>
           </div>
 
           {/* PASSWORD */}

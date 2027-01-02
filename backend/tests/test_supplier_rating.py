@@ -70,5 +70,23 @@ class SupplierRatingTests(unittest.TestCase):
         self.assertEqual(sr._clean_payload(dict(VALID), exclude_id="r1", existing=existing)["rating"], 4)
 
 
+    def test_requested_pos_reads_the_list_or_the_single_po(self):
+        self.assertEqual(sr._requested_pos({"pos": ["PO-101", "po-101", " ", "PO-104"]}), ["PO-101", "PO-104"])
+        self.assertEqual(sr._requested_pos({"po": "PO-101"}), ["PO-101"])
+        self.assertEqual(sr._requested_pos({}), [])
+
+
+class WeeklyStockValueTests(unittest.TestCase):
+    def test_remaining_qty_times_rate(self):
+        import weekly_stock_report as w
+
+        rows = w.with_stock_value([
+            {"code": "ITM-1", "closing": 5, "rate": 2500},
+            {"code": "ITM-2", "closing": -3, "rate": 10},
+            {"code": "ITM-3", "closing": 7},
+        ])
+        self.assertEqual([r["closingValue"] for r in rows], [12500, 0, 0])
+
+
 if __name__ == "__main__":
     unittest.main()

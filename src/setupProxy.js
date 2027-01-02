@@ -25,8 +25,13 @@ const NEVER_PROXY = [
 const ASSET_EXT =
   /\.(js|mjs|css|map|ico|png|jpe?g|gif|svg|webp|woff2?|ttf|otf|eot|txt|wasm)$/;
 
+// Microsoft sign-in is a full-page navigation (Accept: text/html), yet it must
+// reach Flask, which redirects the browser to Microsoft and back.
+const ALWAYS_PROXY = [/^\/auth\/microsoft\//];
+
 function isApiRequest(pathname, req) {
   if (!pathname || pathname === "/") return false;
+  if (ALWAYS_PROXY.some((re) => re.test(pathname))) return true;
   if (NEVER_PROXY.some((re) => re.test(pathname))) return false;
   if (ASSET_EXT.test(pathname)) return false;
   const accept = (req.headers && req.headers.accept) || "";

@@ -62,17 +62,19 @@ WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # Requests that are not user activity: live-update tokens, the scheduler's
 # minute tick (its sent emails are logged separately), and file uploads that
 # only stage files for the save that follows.
-SKIP_PREFIXES = ("/realtime", "/internal", "/health")
+SKIP_PREFIXES = ("/realtime", "/internal", "/health", "/auth/microsoft", "/login/check-email")
 SKIP_SUFFIXES = ("/attachments/upload",)
 
-LOGIN_PATHS = ("/login", "/admin/login")
+# Step 1 (password) and step 2 (authenticator code) of the sign-in.  A step 1
+# that passes only asks for the code, so the sign-in is logged at step 2.
+LOGIN_PATHS = ("/login", "/admin/login", "/auth/mfa/verify")
 
 # Request path -> module.  First match wins; /models is split further below.
 MODULES_BY_PREFIX = (
     ("/admin/login", "Sign-in"),
-    ("/admin/bootstrap", "User Management"),
     ("/admin", "User Management"),
     ("/login", "Sign-in"),
+    ("/auth", "Sign-in"),
     ("/signup", "Sign-in"),
     ("/account", "Account"),
     ("/forgot-password", "Account"),
@@ -273,6 +275,8 @@ def build_entry(response, now=None):
     except Exception:
         response_json = None
 
+    if isinstance(response_json, dict) and response_json.get("mfaRequired"):
+        return None  # password accepted; the sign-in completes at step 2
     action = action_for(method, path, status)
     module = module_for_path(path)
     user = getattr(request, "user", None) or {}

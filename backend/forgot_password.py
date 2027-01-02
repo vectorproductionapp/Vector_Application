@@ -18,6 +18,8 @@ from firebase_config import db, users_collection
 from google.cloud.firestore_v1.base_query import FieldFilter
  
  
+from two_step_login import uses_microsoft  # noqa: E402
+
 forgot_password_bp = Blueprint("forgot_password", __name__)
 reset_requests_collection = db.collection("password_reset_requests")
  
@@ -427,6 +429,11 @@ def request_password_reset():
  
     if not _valid_email(email):
         return jsonify({"success": False, "message": "Enter a valid email address"}), 400
+    if uses_microsoft(email):
+        return jsonify({
+            "success": False,
+            "message": "This account signs in with Microsoft. Reset your password in Microsoft 365.",
+        }), 403
  
     matches = users_collection.where(filter=FieldFilter("email", "==", email)).limit(1).get()
     if not matches:
@@ -560,7 +567,7 @@ def reset_password():
     reset_token = str(data.get("resetToken") or "").strip()
     new_password = data.get("newPassword") or ""
  
-    if not _valid_email(email) or not reset_token:
+    if not _valid_email(email) or not reset_token or uses_microsoft(email):
         return jsonify({"success": False, "message": "The password reset session is invalid"}), 400
     if len(new_password) < 8:
         return jsonify({

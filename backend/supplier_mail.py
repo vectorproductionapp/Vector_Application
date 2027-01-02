@@ -244,7 +244,8 @@ def build_rating_email(record):
     except (TypeError, ValueError):
         stars = 0
     score = f"{stars} / 5 - {RATING_WORDS.get(stars, '')}".rstrip(" -")
-    subject = f"Supplier rating for PO {record.get('po')} - {stars}/5"
+    several = "," in str(record.get("po") or "")
+    subject = f"Supplier rating for PO{'s' if several else ''} {record.get('po')} - {stars}/5"
     rows = [
         ("Supplier", record.get("supplier")),
         ("PO No", record.get("po")),
@@ -252,7 +253,11 @@ def build_rating_email(record):
         ("Rating", f"{'★' * stars}{'☆' * (5 - stars)}  {score}"),
         ("Remarks", record.get("remarks")),
     ]
-    intro = f"Dear {record.get('supplier') or 'Supplier'}, thank you for your supply against the PO below. Here is our rating of your performance on it."
+    intro = (
+        f"Dear {record.get('supplier') or 'Supplier'}, thank you for your supply against the POs below. Here is our rating of your performance on them."
+        if several
+        else f"Dear {record.get('supplier') or 'Supplier'}, thank you for your supply against the PO below. Here is our rating of your performance on it."
+    )
     note = "We share this feedback to keep improving quality and delivery together."
     text_rows = [(label, score if label == "Rating" else value) for label, value in rows]
     return subject, _email_html("Supplier Performance Rating", intro, rows, note), _text_body(intro, text_rows, note)

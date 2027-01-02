@@ -690,10 +690,16 @@ MATERIAL_COLUMNS = [
     ("inBoq", "BOM", 16), ("make", "Make", 14), ("model", "Linked Finished Model", 18),
     ("reqQty", "Qty per Unit (BOM)", 18), ("opening", "Opening Stock", 14),
     ("purchased", "Qty Purchased (Received)", 22), ("consumed", "Qty Consumed (Production)", 24),
-    ("closing", "Closing Stock", 14), ("minLevel", "Min Stock Level (from BOQ)", 24),
+    ("closing", "Closing Stock", 14),
+    ("rate", "Unit Rate (₹)", 14), ("closingValue", "Closing Stock Value (₹)", 22),
+    ("minLevel", "Min Stock Level (from BOQ)", 24),
     ("status", "Stock Status", 22), ("lastUpdated", "Last Updated", 14),
 ]
  
+# Rupee columns get a currency format in the workbook.
+CURRENCY_KEYS = {"rate", "closingValue"}
+RUPEE_FORMAT = '"₹"#,##0.00'
+
 DARK = "1F1F1F"
 BRAND_RED = "E31B23"
 
@@ -787,6 +793,8 @@ def _table_sheet(workbook, name, title, subtitle, columns, rows, status_key=None
             cell.border = BORDER
             cell.alignment = Alignment(vertical="center", horizontal="right" if isinstance(value, (int, float)) else "left",
                                        wrap_text=key == "desc")
+            if key in CURRENCY_KEYS and isinstance(value, (int, float)):
+                cell.number_format = RUPEE_FORMAT
             if fill_color:
                 cell.fill = PatternFill("solid", fgColor=fill_color)
             if key == status_key:
@@ -798,6 +806,17 @@ def _table_sheet(workbook, name, title, subtitle, columns, rows, status_key=None
  
     total_row = header_row + len(rows) + 2
     sheet.cell(row=total_row, column=1, value=f"Total: {len(rows)} record{'s' if len(rows) != 1 else ''}").font = Font(bold=True)
+    # Grand total under each rupee value column (not under the unit rate).
+    for index, (key, _, _) in enumerate(columns, start=1):
+        if key == "closingValue":
+            total = round(sum(_number(row.get(key)) for row in rows), 2)
+            cell = sheet.cell(row=total_row, column=index, value=total)
+            cell.font = Font(bold=True)
+            cell.number_format = RUPEE_FORMAT
+            cell.alignment = Alignment(horizontal="right")
+            label = sheet.cell(row=total_row, column=index - 1, value="Total value")
+            label.font = Font(bold=True)
+            label.alignment = Alignment(horizontal="right")
     sheet.freeze_panes = sheet.cell(row=header_row + 1, column=1)
     if rows:
         sheet.auto_filter.ref = f"A{header_row}:{get_column_letter(width)}{header_row + len(rows)}"
@@ -808,8 +827,29 @@ def _table_sheet(workbook, name, title, subtitle, columns, rows, status_key=None
     return sheet
  
  
+def _number(value):
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def with_stock_value(materials):
+    """Each row plus `closingValue`: the remaining (closing) qty x the BOQ unit rate.
+
+    A negative closing stock has no value, so it counts as zero.
+    """
+    rows = []
+    for row in materials:
+        rate = _number(row.get("rate"))
+        remaining = max(0.0, _number(row.get("closing")))
+        rows.append({**row, "rate": rate, "closingValue": round(remaining * rate, 2)})
+    return rows
+
+
 def build_workbook(materials, generated_at):
     Workbook = _xl()["Workbook"]
+    materials = with_stock_value(materials)
  
     stamp = generated_at.strftime("%A, %d %b %Y")
     workbook = Workbook()

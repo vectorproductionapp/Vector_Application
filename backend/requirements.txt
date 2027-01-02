@@ -8,3 +8,5 @@ PyJWT
 requests
 gunicorn
 openpyxl
+qrcode
+cryptography

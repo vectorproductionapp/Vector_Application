@@ -262,6 +262,7 @@ def list_stock_register():
                     "purchased": 0,
                     "consumed": 0,
                     "minLevel": 0,
+                    "rate": 0,
                 }
                 remember_item(key, model_id, phase_id, phase_name, code)
                 # Invoices are the only source of rows. A row the BOQ never
@@ -308,6 +309,8 @@ def list_stock_register():
                     item["uom"] = row.get("uom", "")
                 item["reqQty"] = _number(row.get("reqQty"))
                 item["minLevel"] = _number(row.get("minStockQty"))
+                # Unit rate from the BOQ, for the stock value in the weekly report.
+                item["rate"] = _number(row.get("rate"))
                 item["consumed"] = completed_production.get(
                     (model_id, phase_id), 0
                 ) * item["reqQty"]

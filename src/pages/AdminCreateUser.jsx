@@ -6,12 +6,11 @@ import {
   Mail,
   Lock,
   User as UserIcon,
-  Eye,
-  EyeOff,
   Users,
   Trash2,
   Pencil,
   X,
+  ShieldOff,
 } from "lucide-react";
 import api from "../components/Api";
 import FilterModal, { countActiveFilters, matchesFilters } from "../components/FilterModal";
@@ -63,6 +62,27 @@ const swalError = (title, text) =>
     customClass: { popup: "swal-vector-popup" },
   });
 
+function MicrosoftMark() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 21 21" aria-hidden="true">
+      <rect x="1" y="1" width="9" height="9" fill="#f25022" />
+      <rect x="11" y="1" width="9" height="9" fill="#7fba00" />
+      <rect x="1" y="11" width="9" height="9" fill="#00a4ef" />
+      <rect x="11" y="11" width="9" height="9" fill="#ffb900" />
+    </svg>
+  );
+}
+
+const formatLastLogin = (iso) => {
+  const when = new Date(iso);
+  if (Number.isNaN(when.getTime())) return "";
+  return when.toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+};
+
+// Company accounts sign in with Microsoft, so they are created without a password.
+const SSO_DOMAINS = ["office-2000.com"];
+const isCompanyEmail = (email) => SSO_DOMAINS.includes(String(email || "").trim().toLowerCase().split("@")[1] || "");
+
 const swalConfirm = (title, text) =>
   Swal.fire({
     icon: "warning",
@@ -87,9 +107,8 @@ function AdminCreateUser() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  const [form, setForm] = useState({ name: "", email: "", password: "", confirmPassword: "", role: "user" });
+  const [form, setForm] = useState({ name: "", email: "", role: "user", authMethod: "" });
   const [submitting, setSubmitting] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
   const [accountForm, setAccountForm] = useState({ role: "user" });
   const initialAccountFormRef = useRef({ role: "user" });
@@ -115,12 +134,18 @@ function AdminCreateUser() {
     setPage(1);
   }, [rowFilters]);
 
-  const update = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
+  const update = (field) => (e) =>
+    setForm((f) => {
+      const next = { ...f, [field]: e.target.value };
+      // Microsoft sign-in works only for company emails.
+      if (field === "email" && next.authMethod === "microsoft" && !isCompanyEmail(next.email)) next.authMethod = "";
+      return next;
+    });
   const setRole = (role) => setForm((f) => ({ ...f, role }));
+  const setAuthMethod = (authMethod) => setForm((f) => ({ ...f, authMethod }));
 
   const resetForm = () => {
-    setForm({ name: "", email: "", password: "", confirmPassword: "", role: "user" });
-    setShowPassword(false);
+    setForm({ name: "", email: "", role: "user", authMethod: "" });
   };
 
   const openModal = () => {
@@ -134,16 +159,21 @@ function AdminCreateUser() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-
-    if (form.password !== form.confirmPassword) {
-      await swalError("Passwords don't match", "Please make sure both passwords are identical.");
+    if (!form.authMethod) {
+      await swalError("Sign-in method", "Choose how this user signs in: Microsoft or Password.");
       return;
     }
 
     setSubmitting(true);
 
     try {
-      const response = await api.post("/admin/create-user", form);
+      // No password: a password user creates it at the first sign-in.
+      const response = await api.post("/admin/create-user", {
+        name: form.name,
+        email: form.email,
+        role: form.role,
+        authMethod: form.authMethod,
+      });
 
       if (response.data.success) {
         await swalSuccess("Account created", response.data.message);
@@ -159,6 +189,21 @@ function AdminCreateUser() {
       );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleResetMfa = async (user) => {
+    const result = await swalConfirm(
+      "Reset authenticator?",
+      `${user.name || user.email} will scan a new QR code the next time they sign in. Use this when they lost or changed their phone.`
+    );
+    if (!result.isConfirmed) return;
+    try {
+      const res = await api.post(`/admin/users/${user.id}/reset-mfa`);
+      await swalSuccess("Authenticator reset", res.data?.message || "");
+      fetchUsers();
+    } catch (err) {
+      await swalError("Couldn't reset", err.response?.data?.message || "Something went wrong. Please try again.");
     }
   };
 
@@ -187,7 +232,7 @@ function AdminCreateUser() {
 
   const openAccountEditor = (user) => {
     setEditingUser(user);
-    const initialValues = { role: user.role || "user" };
+    const initialValues = { role: user.role || "user", authMethod: user.loginMethod || "password" };
     initialAccountFormRef.current = initialValues;
     setAccountForm(initialValues);
   };
@@ -219,6 +264,7 @@ function AdminCreateUser() {
     try {
       const res = await api.patch(`/admin/users/${editingUser.id}/account`, {
         role: accountForm.role,
+        authMethod: accountForm.authMethod,
       });
       if (!res.data.success) throw new Error(res.data.message);
       await swalSuccess("Account updated", `${editingUser.name || editingUser.email} has been updated.`);
@@ -292,6 +338,7 @@ function AdminCreateUser() {
                 <th>Name</th>
                 <th>Email</th>
                 <th>Role</th>
+                <th>Auth via</th>
                 <th className="acu-th-action"></th>
               </tr>
             </thead>
@@ -310,10 +357,23 @@ function AdminCreateUser() {
                       {ROLE_OPTIONS.find((option) => option.value === u.role)?.label || u.role}
                     </span>
                   </td>
+                  <td className="acu-td-signin">
+                    {/* The sign-in method the admin chose for this user. */}
+                    <span className={`acu-auth-via ${u.loginMethod === "microsoft" ? "ms" : "pw"}`}>
+                      {u.loginMethod === "microsoft" ? <MicrosoftMark /> : <Lock size={12} />}{" "}
+                      {u.loginMethod === "microsoft" ? "Microsoft SSO" : "Password"}
+                    </span>
+                    {u.lastLoginAt && (
+                      <span className="acu-last-login">Last sign-in {formatLastLogin(u.lastLoginAt)}</span>
+                    )}
+                  </td>
                   <td className="acu-td-action">
                     {u.email?.toLowerCase() !== currentUserEmail?.toLowerCase() && (
                       <div className="acu-row-actions">
-                        <button className="acu-delete-btn" onClick={() => openAccountEditor(u)} title="Edit role or password" aria-label={`Edit ${u.name || u.email || "user"}`}><Pencil size={14} /></button>
+                        {u.mfaEnabled && (
+                          <button className="acu-delete-btn" onClick={() => handleResetMfa(u)} title="Reset authenticator (lost or new phone)" aria-label={`Reset authenticator for ${u.name || u.email || "user"}`}><ShieldOff size={14} /></button>
+                        )}
+                        <button className="acu-delete-btn" onClick={() => openAccountEditor(u)} title="Edit role or sign-in method" aria-label={`Edit ${u.name || u.email || "user"}`}><Pencil size={14} /></button>
                         <button className="acu-delete-btn" onClick={() => handleDelete(u)} title="Delete user" aria-label={`Delete ${u.name || u.email || "user"}`}><Trash2 size={14} /></button>
                       </div>
                     )}
@@ -386,43 +446,38 @@ function AdminCreateUser() {
               </div>
 
               <div className="acu-field">
-                <label>Password</label>
-                <div className="acu-input-wrap">
-                  <Lock size={16} className="acu-input-icon" />
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    placeholder="At least 8 characters"
-                    value={form.password}
-                    onChange={update("password")}
-                    minLength={8}
-                    required
-                  />
+                <label>Sign-in Method</label>
+                <div className="acu-role-group" role="radiogroup" aria-label="Sign-in method">
                   <button
                     type="button"
-                    className="acu-input-toggle"
-                    onClick={() => setShowPassword((s) => !s)}
-                    tabIndex={-1}
-                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    role="radio"
+                    aria-checked={form.authMethod === "microsoft"}
+                    className={`acu-role-pill acu-method-pill${form.authMethod === "microsoft" ? " active" : ""}`}
+                    onClick={() => setAuthMethod("microsoft")}
+                    disabled={!isCompanyEmail(form.email)}
+                    title={isCompanyEmail(form.email) ? "" : `Only for @${SSO_DOMAINS[0]} emails`}
                   >
-                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    <MicrosoftMark /> Microsoft
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={form.authMethod === "password"}
+                    className={`acu-role-pill acu-method-pill${form.authMethod === "password" ? " active" : ""}`}
+                    onClick={() => setAuthMethod("password")}
+                  >
+                    <Lock size={13} /> Password
                   </button>
                 </div>
-                <span className="acu-hint">Use a secure password of at least 8 characters.</span>
-              </div>
-
-              <div className="acu-field">
-                <label>Confirm Password</label>
-                <div className="acu-input-wrap">
-                  <Lock size={16} className="acu-input-icon" />
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    placeholder="Re-enter password"
-                    value={form.confirmPassword}
-                    onChange={update("confirmPassword")}
-                    minLength={8}
-                    required
-                  />
-                </div>
+                <p className="acu-hint acu-sso-hint">
+                  {form.authMethod === "microsoft"
+                    ? "Signs in with their Microsoft account, then the authenticator app."
+                    : form.authMethod === "password"
+                      ? "No password needed here. At their first sign-in the user creates their own password, then sets up the authenticator app."
+                      : isCompanyEmail(form.email)
+                        ? "Choose Microsoft or Password."
+                        : `Microsoft is only for @${SSO_DOMAINS[0]} emails.`}
+                </p>
               </div>
 
               <div className="acu-field">
@@ -462,8 +517,40 @@ function AdminCreateUser() {
           <div className="acu-modal" onClick={(event) => event.stopPropagation()}>
             <div className="acu-modal-header"><div className="acu-modal-title"><Pencil size={18} /> Edit Account</div><button className="acu-modal-close" onClick={requestCloseAccountEditor}><X size={18} /></button></div>
             <form className="acu-form" onSubmit={saveAccount}>
-              <p className="acu-hint">Updating the role for {editingUser.name || editingUser.email}.</p>
+              <p className="acu-hint">Updating the account of {editingUser.name || editingUser.email}.</p>
               <div className="acu-field"><label>Role</label><select value={accountForm.role} onChange={(event) => setAccountForm((form) => ({ ...form, role: event.target.value }))}>{ROLE_OPTIONS.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></div>
+              <div className="acu-field">
+                <label>Sign-in Method</label>
+                <div className="acu-role-group" role="radiogroup" aria-label="Sign-in method">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={accountForm.authMethod === "microsoft"}
+                    className={`acu-role-pill acu-method-pill${accountForm.authMethod === "microsoft" ? " active" : ""}`}
+                    onClick={() => setAccountForm((form) => ({ ...form, authMethod: "microsoft" }))}
+                    disabled={!isCompanyEmail(editingUser.email)}
+                    title={isCompanyEmail(editingUser.email) ? "" : `Only for @${SSO_DOMAINS[0]} emails`}
+                  >
+                    <MicrosoftMark /> Microsoft
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={accountForm.authMethod === "password"}
+                    className={`acu-role-pill acu-method-pill${accountForm.authMethod === "password" ? " active" : ""}`}
+                    onClick={() => setAccountForm((form) => ({ ...form, authMethod: "password" }))}
+                  >
+                    <Lock size={13} /> Password
+                  </button>
+                </div>
+                {accountForm.authMethod !== initialAccountFormRef.current.authMethod && (
+                  <p className="acu-hint acu-sso-hint">
+                    {accountForm.authMethod === "microsoft"
+                      ? "From the next sign-in this user signs in with Microsoft. Their old password is removed."
+                      : "At the next sign-in this user creates a new password. The authenticator app stays the same."}
+                  </p>
+                )}
+              </div>
               <div className="acu-modal-actions"><button type="button" className="acu-cancel-btn" onClick={requestCloseAccountEditor}>Cancel</button><button type="submit" className="acu-submit" disabled={savingAccount}>{savingAccount ? "Saving..." : "Save Changes"}</button></div>
             </form>
           </div>

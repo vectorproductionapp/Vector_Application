@@ -240,3 +240,90 @@
   0%, 100% { transform: translate3d(0, 0, 0); }
   50% { transform: translate3d(0, -14px, 0); }
 }
+
+/* ---- Two-step sign-in: Microsoft button and authenticator step ---- */
+
+
+/* ---- Step 2: two-step verification card ---- */
+.admin-login-page.mfa-page { overflow-y: auto; padding: 32px 16px; box-sizing: border-box; }
+.admin-login-card.mfa-card { width: min(100%, 460px); padding: 30px 32px 22px; }
+.admin-login-card.mfa-card-setup { width: min(100%, 780px); }
+
+.mfa-header { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 22px; }
+.mfa-badge { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex-shrink: 0; border-radius: 12px; background: var(--accent-soft-bg); color: var(--accent); }
+.mfa-kicker { display: block; margin-bottom: 4px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-secondary); }
+.mfa-header h1 { margin: 0 0 6px; font-size: 21px; font-weight: 700; color: var(--text-primary); letter-spacing: -0.01em; }
+.mfa-header p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--text-secondary); }
+.mfa-account-pill { display: inline-block; margin-top: 4px; padding: 1px 9px; border-radius: 999px; background: var(--bg-table-stripe); border: 1px solid var(--border); color: var(--text-primary); font-weight: 600; font-size: 12.5px; overflow-wrap: anywhere; }
+
+.mfa-setup-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 28px; align-items: start; }
+.mfa-qr-panel { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 18px; border-radius: var(--r-lg); background: var(--bg-table-stripe); border: 1px solid var(--border); }
+.mfa-qr { display: flex; align-items: center; justify-content: center; width: 196px; height: 196px; padding: 10px; border-radius: var(--r-md); background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); box-sizing: border-box; }
+.mfa-qr img { width: 100%; height: 100%; }
+.mfa-qr-loading { color: #8a8a8a; }
+.mfa-key-toggle { border: none; background: none; padding: 2px 4px; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.mfa-key-toggle:hover { text-decoration: underline; }
+.mfa-key { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; text-align: center; }
+.mfa-key-label { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-secondary); }
+.mfa-key code { font-size: 12.5px; letter-spacing: 0.08em; line-height: 1.6; color: var(--text-primary); overflow-wrap: anywhere; }
+.mfa-key-copy { display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-surface); color: var(--text-primary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.mfa-key-copy:hover { border-color: var(--accent); }
+
+.mfa-step-list { list-style: none; margin: 0 0 20px; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.mfa-step-list li { display: flex; align-items: flex-start; gap: 12px; }
+.mfa-step-list .mfa-step-num { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; flex-shrink: 0; border-radius: 50%; background: var(--accent-soft-bg); border: 1px solid var(--accent); color: var(--text-primary); font-size: 12px; font-weight: 700; line-height: 1; }
+.mfa-step-list b { display: block; font-size: 13.5px; color: var(--text-primary); }
+.mfa-step-list li > div span { display: block; font-size: 12.5px; color: var(--text-secondary); line-height: 1.45; }
+.mfa-step-list li > div { padding-top: 2px; }
+
+.mfa-code-form { display: flex; flex-direction: column; gap: 10px; }
+.mfa-code-label { font-size: 12px; font-weight: 700; letter-spacing: 0.02em; color: var(--text-secondary); }
+.mfa-code-boxes { display: flex; gap: 8px; }
+.mfa-code-box { width: 100%; min-width: 0; height: 52px; padding: 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-surface); color: var(--text-primary); font: inherit; font-size: 22px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; transition: border-color 150ms ease, box-shadow 150ms ease; }
+.mfa-code-box.gap-after { margin-right: 10px; }
+.mfa-code-box:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft-bg); }
+.mfa-code-box.filled { border-color: var(--border-strong, var(--border)); background: var(--bg-table-stripe); }
+.mfa-code-box:disabled { opacity: 0.6; cursor: not-allowed; }
+.mfa-code-hint { margin: 0; min-height: 18px; font-size: 12px; color: var(--text-secondary); }
+.mfa-code-hint.error { color: var(--danger, #c0392b); font-weight: 600; }
+.admin-login-button.mfa-submit { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin-top: 4px; }
+
+.mfa-footer { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--border); text-align: center; font-size: 12px; color: var(--text-secondary); }
+.mfa-back-link { display: inline-flex; align-items: center; gap: 6px; border: none; background: none; padding: 4px 6px; color: var(--text-secondary); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.mfa-back-link:hover { color: var(--accent); }
+
+@media (max-width: 720px) {
+  .mfa-setup-grid { grid-template-columns: 1fr; gap: 20px; }
+  .mfa-qr-panel { order: 0; }
+  .admin-login-card.mfa-card { padding: 24px 20px 18px; }
+}
+@media (max-width: 400px) {
+  .mfa-code-boxes { gap: 5px; }
+  .mfa-code-box { height: 46px; font-size: 19px; }
+  .mfa-code-box.gap-after { margin-right: 6px; }
+}
+.admin-login-page .spin { animation: mfa-spin 0.8s linear infinite; }
+@keyframes mfa-spin { to { transform: rotate(360deg); } }
+
+/* ---- Separate "Sign in with Microsoft" under the login form ---- */
+.ms-divider { display: flex; align-items: center; gap: 12px; margin: 20px 0 16px; color: var(--text-secondary); font-size: 11.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.ms-divider::before, .ms-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.ms-login-button { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; min-height: 46px; padding: 11px 16px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-surface); color: var(--text-primary); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease; }
+.ms-login-button:hover:not(:disabled) { border-color: var(--text-secondary); box-shadow: var(--shadow-sm, 0 1px 3px rgba(0, 0, 0, 0.08)); transform: translateY(-1px); }
+.ms-login-button:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft-bg); }
+.ms-login-button:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+.ms-login-button svg { flex-shrink: 0; }
+
+/* Email check: first sign-in / unknown email notes */
+.login-email-note { display: block; margin-top: 7px; font-size: 12.5px; line-height: 1.45; color: var(--text-secondary); }
+.login-email-note.error { color: var(--danger, #c0392b); font-weight: 600; }
+.login-email-spinner { position: absolute; right: 13px; color: var(--text-secondary); }
+.login-email-chip { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-table-stripe); color: var(--text-primary); font-size: 13.5px; font-weight: 600; }
+.login-email-chip svg { color: var(--text-secondary); flex-shrink: 0; }
+.login-email-chip span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.login-email-chip button { border: none; background: none; padding: 2px 4px; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.login-email-chip button:hover { text-decoration: underline; }
+.login-email-note.info { padding: 8px 10px; border-radius: var(--r-md); background: rgba(0, 120, 212, 0.08); border: 1px solid rgba(0, 120, 212, 0.25); color: #0f5ea8; font-weight: 600; }
+.first-admin-note { margin: 14px 0 0; text-align: center; font-size: 12.5px; color: var(--text-secondary); }
+.first-admin-note a { color: var(--accent); font-weight: 700; text-decoration: none; }
+.first-admin-note a:hover { text-decoration: underline; }
