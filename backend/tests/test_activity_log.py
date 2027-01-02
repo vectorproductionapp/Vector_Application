@@ -27,9 +27,9 @@ class EntryTests(unittest.TestCase):
     def setUp(self):
         self.app = Flask(__name__)
 
-    def entry(self, method, path, body=None, response=None, status=200, user=ADMIN):
+    def entry(self, method, path, body=None, response=None, status=200, user=ADMIN, headers=None):
         with self.app.test_request_context(path, method=method, json=body,
-                                           headers={"X-Forwarded-For": "10.1.2.3, 10.0.0.1"}):
+                                           headers={"X-Forwarded-For": "10.1.2.3, 10.0.0.1", **(headers or {})}):
             if user:
                 request.user = user
             resp = jsonify(response or {"success": True})
@@ -85,6 +85,27 @@ class EntryTests(unittest.TestCase):
             self.assertNotIn("nope", str(e))
             self.assertEqual(e["details"], {})
 
+    def test_sign_in_steps_name_the_person(self):
+        import two_step_login as tsl
+        challenge = tsl.issue_challenge("u1", "ravi@vector.in", "password")
+        bad_code = self.entry("POST", "/auth/mfa/verify", {"code": "000000"}, status=401, user=None,
+                              headers={"Authorization": f"Bearer {challenge}"})
+        self.assertEqual((bad_code["action"], bad_code["actor"]["email"]), ("login_failed", "ravi@vector.in"))
+        self.assertNotIn("000000", str(bad_code))
+        good = self.entry("POST", "/auth/mfa/verify", {"code": "123456"},
+                          {"success": True, "name": "Ravi", "role": "user", "email": "ravi@vector.in", "token": "t"},
+                          user=None, headers={"Authorization": f"Bearer {challenge}"})
+        self.assertEqual((good["actor"]["email"], good["actor"]["name"]), ("ravi@vector.in", "Ravi"))
+        forged = self.entry("POST", "/auth/mfa/verify", {"code": "1"}, status=401, user=None,
+                            headers={"Authorization": "Bearer not-a-real-token"})
+        self.assertIsNone(forged)  # nobody to name: not stored at all
+
+    def test_first_admin_setup_names_the_person(self):
+        e = self.entry("POST", "/signup", {"name": "Boss", "email": "Boss@Vector.in", "password": "secret-1"},
+                       status=201, user=None)
+        self.assertEqual(e["actor"], {"email": "boss@vector.in", "name": "Boss", "role": "admin"})
+        self.assertNotIn("secret-1", str(e))
+
     def test_secret_fields_are_dropped(self):
         e = self.entry("POST", "/admin/create-user",
                        {"email": "n@v.in", "password": "p", "newPassword": "q", "apiToken": "t", "name": "N"})
@@ -92,6 +113,7 @@ class EntryTests(unittest.TestCase):
 
     def test_what_is_skipped(self):
         self.assertIsNone(self.entry("GET", "/po-details"))
+        self.assertIsNone(self.entry("POST", "/auth/mfa/setup", user=None))
         self.assertIsNone(self.entry("POST", "/po-details", status=400))
         self.assertIsNone(self.entry("POST", "/po-details/attachments/upload"))
         self.assertIsNone(self.entry("POST", "/realtime/token"))
